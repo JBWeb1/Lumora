@@ -1,11 +1,12 @@
-# Publishes Lumora to GitHub Pages on every push to main.
+# Publishes Lumora to GitHub Pages on every push to the repository's main branch.
 # Installed copies notice the new sw.js and update themselves (see src/ui/updates.js).
 # One-time setup: repository Settings → Pages → Build and deployment → Source: "GitHub Actions".
 name: Deploy
 
 on:
   push:
-    branches: [main]
+    # The repository's default branch (and main, if one is added later).
+    branches: [main, claude/clever-knuth-kriri8]
   workflow_dispatch:
 
 permissions:
