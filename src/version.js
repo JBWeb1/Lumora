@@ -1,10 +1,23 @@
 // The app version. Bump it (together with package.json, sw.js and the changelog)
 // for every release: that change is what tells installed copies to update.
 // `npm test` fails if the four ever disagree.
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 /** User-facing release notes, newest first. Shown in "What's new". */
 export const CHANGELOG = [
+  {
+    version: '1.2.0',
+    date: '2026-12-01',
+    items: [
+      'Goals: set a target like “revenue at least 30,000 a month” and see a green or red light on the Overview and dashboard. After refreshing data from a web link, Lumora tells you if a goal is missed.',
+      'TV mode: the dashboard full screen, refreshing itself every few minutes, for a shop or office screen.',
+      'Report templates: a monthly sales report, survey results, expense tracker or customer analysis built in one click from your columns.',
+      'Compare two versions of a file: see which rows are new, removed or changed (Clean → Compare with another version).',
+      'New questions: “Are we on target?” (actual vs budget or plan), “Did a change work?” (A/B tests) and “How much data do I need?”.',
+      'Public holidays for South Africa, the US, UK, Australia and Canada are named on unusual days and the calendar chart.',
+      'Fixes: the A/B answer showed “p = < 0.001”; a coding slip that could stop the app loading is now caught by a test.',
+    ],
+  },
   {
     version: '1.1.0',
     date: '2026-12-01',

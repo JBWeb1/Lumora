@@ -3,6 +3,7 @@
 import { dateBucket, aggregate, groupKey, naturalOrder, withUnit } from './transform.js';
 import { describe, frequencies, histogram, isNum, linearRegression, pearson } from './stats.js';
 import { forecastSeries } from './forecast.js';
+import { holidayOn } from './holidays.js';
 
 export const CHART_TYPES = {
   histogram: { label: 'Histogram', term: 'histogram' },
@@ -79,7 +80,7 @@ const MAX_POINTS = 5000;
  * Prepare chart data. Returns { type, ...data } or { error } when the columns don't fit the chart.
  * options: { type, x, y, agg }  (x / y are column indices; y may be null)
  */
-export function buildChartData(dataset, indices, { type, x, y = null, agg = 'mean', color = null, forecast = null, notes = null }) {
+export function buildChartData(dataset, indices, { type, x, y = null, agg = 'mean', color = null, forecast = null, notes = null, country = null }) {
   let xCol = dataset.columns[x];
   let yCol = y == null ? null : dataset.columns[y];
   if (!xCol) return { error: 'Pick a column for the X axis.' };
@@ -270,7 +271,7 @@ export function buildChartData(dataset, indices, { type, x, y = null, agg = 'mea
     const last = Math.max(...days.keys());
     const first = Math.max(Math.min(...days.keys()), last - 370);
     const cells = [];
-    for (let d = first; d <= last; d++) cells.push({ day: d * 86400000, value: days.get(d) ?? null });
+    for (let d = first; d <= last; d++) cells.push({ day: d * 86400000, value: days.get(d) ?? null, holiday: holidayOn(d * 86400000, country) });
     return { type, xLabel: xCol.name, valueLabel: yCol ? `Total ${withUnit(yCol)}` : 'Rows', cells, truncated: Math.min(...days.keys()) < first };
   }
 

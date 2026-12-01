@@ -26,6 +26,8 @@ Drop in a spreadsheet and Lumora tells you what is inside in plain English. It f
 - **Chart builder with "Auto" mode.** Choose columns and Lumora picks a histogram, bar, scatter (with trend line and R²), line (with moving average) or box plot, and explains *why* it chose that chart.
 - **"Is this real, or just luck?"** Below each chart, Lumora runs the right significance test (correlation test, Welch's t-test, one-way ANOVA or chi-square). It explains the p-value, the effect size and the confidence interval in plain English.
 - **Easy by design.** Deeper questions typed (or spoken 🎤) in the question box open the right analysis. Click any underlined number to see how it was worked out and which rows went into it. Undo and redo everything (↶ ↷, Ctrl+Z / Ctrl+Shift+Z). Double-click a table cell to fix it. Answers can be read aloud. Display settings for larger text, high contrast and less motion; keyboard-friendly charts (arrow keys read each value); a short first-time tour.
+- **Goals, TV mode and templates.** Set targets ("revenue at least 30,000 a month") with green/red lights and alerts after each refresh; show the dashboard full screen on a shop or office TV, refreshing itself; build a monthly sales report, survey results, expense tracker or customer analysis in one click.
+- **Compare two versions of a file.** New, removed and changed rows between last month's export and this month's.
 - **Analyses: "What do you want to find out?"** Pick a plain question and Lumora answers in one sentence, with the chart and details behind it. It shows only the questions your data can answer and chooses sensible settings (it measures revenue rather than an ID, compares weekends with weekdays, and allows for busy Saturdays when looking for unusual days):
   - *Why did it change?* Breaks the change between two periods down by the groups that caused it.
   - *How do two groups differ?* Every number side by side, with a "real or luck?" verdict.
@@ -39,6 +41,10 @@ Drop in a spreadsheet and Lumora tells you what is inside in plain English. It f
   - *Do people come back?* Monthly return rates.
   - *Where do people drop off?* Funnels.
   - *What are people saying?* Themes and tone in written answers.
+  - *Are we on target?* Actual vs budget, plan or forecast.
+  - *Did a change work?* A/B tests for rates and amounts, with the sample size you'd need.
+  - *How much data do I need?* A sample-size calculator for planning a test.
+  Unusual days name public holidays (South Africa, US, UK, Australia, Canada).
 - **Form maker: collect your own data.** Design a form with short or long answers, numbers (with limits), dates, ratings, yes/no, and one or several choices, or start from a template (customer feedback, event sign-up, stock count, expense log, daily check-in). Fill it in on this device for fast data entry, or share a link: the whole form travels inside the link, so there's no account or server. Each person gets a short answer code (and an email button if you add your address) to send back; paste the codes under *Responses → Import answers*. Duplicates are skipped and every answer is re-checked. The Responses page summarises each question, and **Analyse in Lumora** turns the answers into a typed dataset, with a yes/no column for each checkbox option.
 - **Data health check.** A score out of 100 on the Overview, and a list of problems in the Clean tab: duplicate rows, spelling variants ("NY", "ny", " NY "), numbers or dates stored as text, values that can't be read as numbers, and empty or constant columns. Each has a one-click fix, and **Fix all safe problems** applies every fix that doesn't remove information.
 - **Cleaning recipes.** Lumora remembers your cleaning steps. When you open another file with the same columns (next month's export, say), it offers to clean it the same way in one click, matching column types first so a messier file gets the same treatment. Save a recipe as a file to share it or apply it later.
@@ -116,6 +122,10 @@ src/core/                 Pure, tested logic (no DOM):
   analyses.js               change breakdown, group comparison, unusual days, 80/20, text themes
   story.js                  plain-English summary of a dataset
   codegen.js                cleaning steps as text or a pandas script
+  goals.js                  goals checked against the latest period
+  versions.js               compare two versions of a file
+  holidays.js               public holidays (Easter and observed days included)
+  templates.js              one-click report templates
   route.js                  sends deeper questions to the right analysis
   links.js                  web links (Google Sheets, GitHub) to direct CSV
   challenges.js             practice challenges with answers computed from the data

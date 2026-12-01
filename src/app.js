@@ -37,6 +37,10 @@ import { stepsToPython, stepsToText } from './core/codegen.js';
 import { dataUrl, nameFromUrl } from './core/links.js';
 import { CHALLENGES, checkChallenge } from './core/challenges.js';
 import { routeQuestion } from './core/route.js';
+import { evaluateGoal, GOAL_FNS, GOAL_PERIODS } from './core/goals.js';
+import { compareVersions as compareFileVersions, describeComparison } from './core/versions.js';
+import { COUNTRIES, guessCountry } from './core/holidays.js';
+import { buildFromTemplate, fittingTemplates } from './core/templates.js';
 import { decodeText, isLumoraFile } from './core/encoding.js';
 
 // ---------- state ----------
@@ -230,6 +234,7 @@ function loadDataset(ds, overview = null) {
   state.dataset = ds;
   state.page = null;
   state.source = null;
+  state.goals = [];
   state.clean = {};
   state.addingFilter = null;
   state.projectId = newProjectId();
@@ -503,6 +508,7 @@ async function refreshFromLink() {
     render();
     const diff = state.dataset.rowCount - before;
     toast(`↻ Refreshed: ${plural(state.dataset.rowCount, 'row')}${diff ? ` (${diff > 0 ? '+' : ''}${diff.toLocaleString('en-US')})` : ', no change in rows'}.`, 'info');
+    setTimeout(alertGoals, 1500);
   } catch (err) {
     toast(`Couldn't refresh: ${err.message}`);
   }
@@ -616,8 +622,17 @@ function lessonCard(lesson) {
 // ---------- workspace ----------
 
 // Analyses tab ("What do you want to find out?"). Key drivers lives inside it now.
+const holidayCountry = () => store.get('holidayCountry', guessCountry());
+
+function countrySelect() {
+  return el('label', { class: 'analysis-control' }, el('span', { class: 'muted small' }, 'Public holidays'),
+    select([{ value: '', label: 'Don’t show' }, ...Object.entries(COUNTRIES).map(([code, c]) => ({ value: code, label: c.name }))], holidayCountry() ?? '', (v) => { store.set('holidayCountry', v || null); render(); }, { 'aria-label': 'Public holidays for' }));
+}
+
 const analysesUI = createAnalysesUI({
   speakButton: (getText) => speakButton(getText),
+  country: holidayCountry,
+  countryControl: countrySelect,
   dataset: () => state.dataset,
   rows: () => indices,
   sample: (rows) => analysisRows(rows),
@@ -735,7 +750,10 @@ function renderOverview() {
     healthBanner(),
     renderAsk(),
     quickQuestions(),
-    el('div', { class: 'overview-actions' }, el('button', { class: 'btn small', type: 'button', onclick: showSummary }, '✍ Describe this data in words')),
+    el('div', { class: 'overview-actions' },
+      el('button', { class: 'btn small', type: 'button', onclick: showSummary }, '✍ Describe this data in words'),
+      !state.goals.length && el('button', { class: 'btn small', type: 'button', onclick: () => goalDialog() }, '🎯 Set a goal')),
+    goalsStrip(),
     el('div', { class: 'kpis' },
       kpi('Rows', indices.length.toLocaleString('en-US')),
       kpi('Columns', c.length),
@@ -756,6 +774,75 @@ function renderOverview() {
       el('h2', {}, 'How number columns relate'),
       learnTip('correlation'),
       el('div', { class: 'card chart-card scroll-x' }, heatmap(ov.corr.names, ov.corr.matrix))));
+}
+
+// ---------- goals ----------
+
+function goalTile(goal, k, { compact = false } = {}) {
+  const g = evaluateGoal(state.dataset, indices, goal);
+  if (g.error) return el('div', { class: 'goal card warn' }, el('strong', {}, goal.label || 'Goal'), el('p', { class: 'muted small' }, g.error));
+  const progress = g.progress == null ? 0 : Math.max(0, Math.min(1.2, g.progress));
+  return el('div', { class: `goal card ${g.met ? 'met' : 'missed'}`, title: g.text },
+    el('div', { class: 'goal-head' },
+      el('span', { class: 'goal-light', 'aria-hidden': 'true' }, g.met ? '✓' : '!'),
+      el('strong', {}, g.label),
+      !compact && el('button', { class: 'icon-btn', type: 'button', 'aria-label': `Edit goal ${g.label}`, onclick: () => goalDialog(k) }, '✎')),
+    el('p', { class: 'goal-value' }, g.value == null ? '–' : formatNumber(g.value), el('span', { class: 'muted small' }, ` ${goal.op === '<=' ? 'max' : 'goal'} ${formatNumber(g.target)}`)),
+    el('div', { class: 'goal-bar', role: 'progressbar', 'aria-valuenow': String(Math.round(progress * 100)), 'aria-valuemin': '0', 'aria-valuemax': '100' }, el('span', { style: { width: `${Math.min(100, progress * 100)}%` } })),
+    el('p', { class: 'muted small' }, `${g.met ? 'On track' : 'Off track'} · ${g.periodLabel}`));
+}
+
+function goalsStrip() {
+  if (!state.goals.length) return null;
+  return el('section', { class: 'goals' },
+    el('div', { class: 'goals-head' }, el('h2', {}, 'Goals'), el('button', { class: 'btn ghost small', type: 'button', onclick: () => goalDialog() }, '+ Add a goal')),
+    el('div', { class: 'goal-grid' }, state.goals.map((g, k) => goalTile(g, k))));
+}
+
+/** Add (or edit, with an index) a goal. */
+function goalDialog(k = null) {
+  const nums = cols().filter((c) => c.type === 'number').map((c) => c.name);
+  const g = k == null ? { measure: nums[0] ?? null, fn: nums.length ? 'sum' : 'count', period: cols().some((c) => c.type === 'date') ? 'month' : 'all', op: '>=', target: '' } : { ...state.goals[k] };
+  const target = el('input', { type: 'number', step: 'any', class: 'narrow-wide', value: g.target ?? '', 'aria-label': 'Target', oninput: (e) => { g.target = e.target.value; } });
+  const label = el('input', { type: 'text', value: g.label ?? '', placeholder: 'Name (optional)', 'aria-label': 'Goal name', oninput: (e) => { g.label = e.target.value; } });
+  const save = () => {
+    if (g.target === '' || !Number.isFinite(Number(g.target))) return toast('Type a target number.');
+    g.target = Number(g.target);
+    if (k == null) state.goals = [...state.goals, g];
+    else state.goals = state.goals.map((x, j) => (j === k ? g : x));
+    $dialog.close();
+    update();
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  };
+  openDialog(k == null ? 'Add a goal' : 'Edit goal',
+    el('p', { class: 'muted' }, 'Lumora checks the goal against the latest day, week or month in your data and shows a green or red light. When the data comes from a web link, it tells you after each refresh if a goal is missed.'),
+    el('div', { class: 'form-row goal-form' },
+      select(Object.entries(GOAL_FNS).map(([value, l]) => ({ value, label: l })), g.fn, (v) => { g.fn = v; }, { 'aria-label': 'How to measure' }),
+      nums.length > 0 && select(nums.map((n) => ({ value: n, label: n })), g.measure ?? nums[0], (v) => { g.measure = v; }, { 'aria-label': 'Column' }),
+      el('span', { class: 'muted small' }, 'for'),
+      select(Object.entries(GOAL_PERIODS).map(([value, l]) => ({ value, label: l })), g.period, (v) => { g.period = v; }, { 'aria-label': 'Period' }),
+      el('span', { class: 'muted small' }, 'should be'),
+      select([{ value: '>=', label: 'at least' }, { value: '<=', label: 'at most' }], g.op, (v) => { g.op = v; }, { 'aria-label': 'Direction' }),
+      target),
+    label,
+    el('div', { class: 'dialog-actions' },
+      el('button', { class: 'btn primary small', type: 'button', onclick: save }, 'Save goal'),
+      k != null && el('button', { class: 'btn danger small', type: 'button', onclick: () => { state.goals = state.goals.filter((_, j) => j !== k); $dialog.close(); update(); } }, 'Delete goal')));
+  target.focus();
+}
+
+/** After new data arrives, say which goals are missed (and notify, if allowed). */
+function alertGoals() {
+  const missed = state.goals.map((g) => evaluateGoal(state.dataset, indices, g)).filter((g) => !g.error && !g.met);
+  if (!missed.length) return;
+  toast(`⚠ ${missed.map((g) => g.text).join(' ')}`);
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    try {
+      new Notification('Lumora: goal missed', { body: missed[0].text, icon: 'assets/logo-192.png' });
+    } catch {
+      /* some browsers only allow notifications from a service worker; the toast still shows */
+    }
+  }
 }
 
 /** A few one-click questions from the Analyses tab that fit this data. */
@@ -1009,7 +1096,7 @@ function renderChartTab() {
   const type = ch.type === 'auto' ? suggestion.type : ch.type;
   // Bars split by a colour column become stacked bars.
   const drawType = type === 'bar' && ch.color != null ? 'stacked' : type;
-  let data = type ? buildChartData(state.dataset, indices, { type: drawType, x: ch.x, y: ch.y, agg: ch.agg, color: ch.color, notes: ch.notes }) : { error: suggestion.reason };
+  let data = type ? buildChartData(state.dataset, indices, { type: drawType, x: ch.x, y: ch.y, agg: ch.agg, color: ch.color, notes: ch.notes, country: holidayCountry() }) : { error: suggestion.reason };
   // Forecasts need a date axis; the date grouping (day/month/year) decides the sensible horizons.
   const canForecast = type === 'line' && data.xIsDate && HORIZONS[data.unit];
   const horizon = canForecast && ch.forecast ? (HORIZONS[data.unit].some(([h]) => h === ch.forecast) ? ch.forecast : DEFAULT_HORIZON[data.unit]) : null;
@@ -1853,11 +1940,37 @@ function pickDataFile() {
   });
 }
 
+/** Compare the open data with another version of the same file: added, removed and changed rows. */
+async function compareWithFile() {
+  const other = await pickDataFile();
+  if (!other) return;
+  const r = compareFileVersions(other, state.dataset);
+  const changedRows = r.changed.slice(0, 50).flatMap((c) => c.changes.map((ch) => [c.key, ch.column, ch.from, ch.to]));
+  const csv = toCSV(['change', r.key ?? 'row', 'column', 'before', 'after'], [
+    ...r.added.map((x) => ['added', r.key ? x[r.key] : '', '', '', JSON.stringify(x)]),
+    ...r.removed.map((x) => ['removed', r.key ? x[r.key] : '', '', JSON.stringify(x), '']),
+    ...r.changed.flatMap((c) => c.changes.map((ch) => ['changed', c.key, ch.column, ch.from, ch.to])),
+  ]);
+  const small = (rows) => el('div', { class: 'scroll-x' }, el('table', { class: 'data-table compact' },
+    el('thead', {}, el('tr', {}, r.headers.slice(0, 6).map((h) => el('th', {}, h)))),
+    el('tbody', {}, rows.slice(0, 20).map((row) => el('tr', {}, r.headers.slice(0, 6).map((h) => el('td', {}, row[h] ?? '')))))));
+  openDialog(`What changed since “${other.name}”`,
+    el('p', { class: 'analysis-answer' }, describeComparison(r)),
+    (r.columnsAdded.length || r.columnsRemoved.length) ? el('p', { class: 'muted small' }, [r.columnsAdded.length && `New columns: ${r.columnsAdded.join(', ')}.`, r.columnsRemoved.length && `Columns no longer there: ${r.columnsRemoved.join(', ')}.`].filter(Boolean).join(' ')) : null,
+    r.added.length > 0 && [el('h3', {}, `New rows (${r.added.length})`), small(r.added)],
+    r.removed.length > 0 && [el('h3', {}, `Removed rows (${r.removed.length})`), small(r.removed)],
+    changedRows.length > 0 && [el('h3', {}, `Changed values (${r.changed.length} rows)`), el('div', { class: 'scroll-x' }, el('table', { class: 'data-table compact' },
+      el('thead', {}, el('tr', {}, [r.key, 'Column', 'Before', 'After'].map((h) => el('th', {}, h)))),
+      el('tbody', {}, changedRows.slice(0, 40).map((row) => el('tr', {}, row.map((v, j) => el('td', { class: j === 3 ? 'changed-to' : '' }, v)))))))],
+    el('div', { class: 'dialog-actions' }, el('button', { class: 'btn small', type: 'button', onclick: () => download(`${state.dataset.name} changes.csv`, csv) }, '⇩ Download all changes (CSV)')));
+}
+
 function combineCard() {
   return actionCard('Combine with another file', 'combine', 'Bring in data from a second file: stack more rows (e.g. February under January), or add columns by matching a shared column (e.g. customer details onto orders).',
     el('div', { class: 'form-row' },
       el('button', { class: 'btn primary small', type: 'button', onclick: async () => { const other = await pickDataFile(); if (other) appendDialog(rawTable(other)); } }, '+ Add rows (stack files)'),
-      el('button', { class: 'btn primary small', type: 'button', onclick: async () => { const other = await pickDataFile(); if (other) joinDialog(rawTable(other)); } }, '+ Add columns (join on a shared column)')));
+      el('button', { class: 'btn primary small', type: 'button', onclick: async () => { const other = await pickDataFile(); if (other) joinDialog(rawTable(other)); } }, '+ Add columns (join on a shared column)'),
+      el('button', { class: 'btn small', type: 'button', title: 'See which rows are new, removed or changed compared with an older or newer version', onclick: compareWithFile }, '⇄ Compare with another version')));
 }
 
 function appendDialog(other) {
@@ -1951,6 +2064,7 @@ function viewByNames() {
     chart: chartRefs(state.chart),
     summarize: summarizeRefs(state.summarize),
     source: state.source,
+    goals: state.goals,
     driversTarget: nameOf(state.drivers.target),
     question: state.ask.question,
   };
@@ -1973,6 +2087,7 @@ function restoreView(view = {}) {
   state.ask = { question: view.question ?? '', parsed: null };
   if (TABS.some((t) => t.id === view.tab)) state.tab = view.tab;
   state.source = view.source?.url ? view.source : null;
+  state.goals = Array.isArray(view.goals) ? view.goals : [];
 }
 
 // ---------- saving ----------
@@ -2305,7 +2420,7 @@ function renderReportItem(item, { extraFilters = [], tile = false } = {}) {
       const y = idxOf(ch.y);
       const type = ch.type === 'auto' ? suggestChart(c[x], y == null ? null : c[y]).type : ch.type;
       const drawType = type === 'bar' && idxOf(ch.color) != null ? 'stacked' : type;
-      const data = buildChartData(state.dataset, rows, { type: drawType, x, y, agg: ch.agg, color: idxOf(ch.color), forecast: ch.forecast ?? null, notes: ch.notes });
+      const data = buildChartData(state.dataset, rows, { type: drawType, x, y, agg: ch.agg, color: idxOf(ch.color), forecast: ch.forecast ?? null, notes: ch.notes, country: holidayCountry() });
       content = data.error ? el('p', { class: 'muted' }, data.error) : [chartWithTable(data), chartNotes(data)];
     }
   } else if (item.kind === 'summary') {
@@ -2407,12 +2522,67 @@ function renderDashboard() {
         class: `chip-btn${f.value === v ? ' on' : ''}`, type: 'button', 'aria-pressed': String(f.value === v),
         onclick: () => { state.dashboardFilter = { column: col.name, value: v }; render(); },
       }, v == null ? 'All' : v === 'yes' ? 'Yes' : v === 'no' ? 'No' : v))),
-    grid);
+    state.goals.length > 0 && el('div', { class: 'goal-grid dash-goals' }, state.goals.map((g, k) => goalTile(g, k, { compact: true }))),
+    grid,
+    tv.on && el('p', { class: 'tv-status muted small' }, `📺 TV mode · ${state.source ? `refreshes every ${tv.minutes} min · last update ${new Date(state.source.fetched).toLocaleTimeString()}` : 'live view'} · press Esc to leave`));
   return el('div', { class: 'dashboard-view' },
     el('div', { class: 'report-actions dash-actions' },
       el('button', { class: 'btn small', type: 'button', onclick: () => document.querySelector('.dashboard')?.requestFullscreen?.() }, '⛶ Present full screen'),
+      el('button', { class: 'btn small', type: 'button', title: 'Full screen, refreshing by itself: for a shop or office screen', onclick: startTvMode }, '📺 TV mode'),
       el('button', { class: 'btn small', type: 'button', onclick: () => downloadDashboard() }, '⇩ Save as a web page')),
     board);
+}
+
+// TV mode: the dashboard full screen, refreshing itself from the web link every few minutes.
+const tv = { on: false, minutes: 5, timer: null };
+
+function startTvMode() {
+  if (!state.source) toast('TV mode shows the dashboard full screen. Open data from a web link to have it refresh by itself.', 'info');
+  tv.on = true;
+  clearInterval(tv.timer);
+  if (state.source) tv.timer = setInterval(() => refreshFromLink(), tv.minutes * 60 * 1000);
+  render();
+  document.querySelector('.dashboard')?.requestFullscreen?.().catch(() => {});
+}
+
+function stopTvMode() {
+  if (!tv.on) return;
+  tv.on = false;
+  clearInterval(tv.timer);
+  render();
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) stopTvMode(); });
+
+function openTemplates() {
+  const fits = fittingTemplates(state.dataset);
+  openDialog('Build a report from a template',
+    el('p', { class: 'muted' }, 'Lumora matches your columns to a common report and builds it for you: charts, answers and goals. You can change anything afterwards.'),
+    fits.length
+      ? el('div', { class: 'template-list' }, fits.map(({ template, match }) => el('button', {
+        class: 'card template-card', type: 'button',
+        onclick: () => {
+          $dialog.close();
+          applyTemplate(template, match);
+        },
+      }, el('span', { class: 'emoji', 'aria-hidden': 'true' }, template.icon), el('strong', {}, template.name), el('span', { class: 'muted small' }, template.description))))
+      : el('p', {}, 'None of the templates fit this data yet. They need a date and an amount (sales or expenses), survey answers, or a customer column.'));
+}
+
+function applyTemplate(template, match) {
+  const { items, goals } = buildFromTemplate(template, match);
+  state.report = [...state.report, ...items];
+  // Goals start at the latest period's level, so they show "keep it up" until you set your own.
+  for (const g of goals) {
+    const now = evaluateGoal(state.dataset, indices, { ...g, target: 0 });
+    if (now.value == null || now.error) continue;
+    const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.abs(now.value) || 1)) - 1);
+    state.goals = [...state.goals, { ...g, target: Math.round(now.value / step) * step, label: `${GOAL_FNS[g.fn]} ${g.measure} per month` }];
+  }
+  state.reportMode = 'dashboard';
+  state.tab = 'report';
+  update();
+  window.scrollTo(0, 0);
+  toast(`✓ Built “${template.name}” with ${plural(items.length, 'item')}${goals.length ? ' and a goal' : ''}. Click ✎ on a goal to set your own target.`, 'info');
 }
 
 /** A self-contained snapshot of the dashboard (charts and text) that opens in any browser. */
@@ -2474,13 +2644,16 @@ function renderReport() {
       el('div', { class: 'report-actions' },
         el('button', { class: 'btn small', type: 'button', onclick: () => pin({ kind: 'text', title: 'Notes' }) }, '+ Add text'),
         el('button', { class: 'btn small', type: 'button', onclick: addSummaryToReport }, '✍ Write a summary for me'),
+        el('button', { class: 'btn small', type: 'button', onclick: openTemplates }, '✨ Use a template'),
         el('button', { class: 'btn small primary', type: 'button', disabled: !state.report.length, onclick: printReport }, '🖨 Print / Save as PDF'))),
     state.report.length
       ? state.report.map(renderReportItem)
       : el('div', { class: 'card empty report-empty' },
         el('p', {}, el('strong', {}, 'Your report is empty.')),
         el('p', { class: 'muted' }, 'Use 📌 Add to report on a chart, summary, answer or key-drivers list. Everything stays live: if you clean the data or open new data with the same columns, the report updates.'),
-        el('button', { class: 'btn small', type: 'button', onclick: () => { state.tab = 'chart'; render(); } }, 'Go to Chart builder')),
+        el('div', { class: 'form-row' },
+          el('button', { class: 'btn primary small', type: 'button', onclick: openTemplates }, '✨ Build one from a template'),
+          el('button', { class: 'btn small', type: 'button', onclick: () => { state.tab = 'chart'; render(); } }, 'Go to Chart builder'))),
     learnTip('report'));
 }
 
@@ -2848,6 +3021,9 @@ function paletteCommands() {
     if (state.steps.length) add('Action', '↶', `Undo: ${describeStep(state.steps.at(-1))}`, undo, 'undo');
     add('Action', '♥', 'Check data health', () => goTab('clean'), 'problems issues quality fix');
     add('Action', '✍', 'Describe this data in words', showSummary, 'summary story write explain');
+    add('Action', '✨', 'Build a report from a template', openTemplates, 'monthly sales survey expenses customers dashboard');
+    add('Action', '🎯', 'Add a goal', () => goalDialog(), 'target kpi alert');
+    add('Action', '⇄', 'Compare with another version of this file…', compareWithFile, 'diff changes new removed');
     if (state.report.length) add('Action', '▦', 'Open the dashboard', () => { state.reportMode = 'dashboard'; goTab('report'); }, 'tiles present');
     ANALYSIS_TOOLS.forEach((t) => add('Analysis', t.icon, t.question, () => openAnalysis(t.id), `analyse ${t.blurb}`));
     if (healthReady()) {

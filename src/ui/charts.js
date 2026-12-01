@@ -394,7 +394,7 @@ export function calendarChart(data) {
       const date = new Date(c.day);
       if (date.getUTCDate() === 1) months.push(svg('text', { class: 'tick label', x: left + wk * (size + gap), y: top - 8 }, formatDate(c.day).replace(/ \d+,.*/, '')));
       const level = c.value == null ? null : Math.ceil((c.value / max) * 4);
-      return svg('rect', { class: `cal-day l${level ?? 'x'}`, x: left + wk * (size + gap), y: top + dow * (size + gap), width: size, height: size, rx: 2, 'data-tip': `${formatDate(c.day)}: ${c.value == null ? 'no data' : formatNumber(c.value)}` });
+      return svg('rect', { class: `cal-day l${level ?? 'x'}${c.holiday ? ' holiday' : ''}`, x: left + wk * (size + gap), y: top + dow * (size + gap), width: size, height: size, rx: 2, 'data-tip': `${formatDate(c.day)}${c.holiday ? ` (${c.holiday})` : ''}: ${c.value == null ? 'no data' : formatNumber(c.value)}` });
     }),
     months,
     svg('text', { class: 'axis-title', x: left, y: height - 6 }, `${data.valueLabel} per day · darker = more`),

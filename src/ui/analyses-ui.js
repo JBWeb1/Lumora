@@ -11,7 +11,7 @@ import { el, select } from './dom.js';
 import { chartWithTable } from './charts.js';
 import { formatNumber } from '../core/transform.js';
 import { compareGroups, defaultMeasure, explainChange, groupingColumns, textThemes, topContributors, unusualPoints } from '../core/analyses.js';
-import { delayedEffect, findGroups, funnel, idColumns, measureColumns, nestedSteps, predictWhatIf, returnRates, trendAndPattern, whatIfModel } from '../core/analyses-more.js';
+import { abTest, budgetVsActual, delayedEffect, findGroups, funnel, idColumns, measureColumns, nestedSteps, predictWhatIf, returnRates, sampleSize, targetColumns, trendAndPattern, whatIfModel } from '../core/analyses-more.js';
 
 const pct = (x) => `${Math.round(x * 100)}%`;
 const hasDate = (ds) => ds.columns.some((c) => c.type === 'date');
@@ -42,7 +42,7 @@ export const TOOLS = [
   {
     id: 'unusual', icon: '⚑', question: 'Were there any unusual days?', blurb: 'Spot the days or months that don’t fit the usual pattern.',
     why: (ds) => (hasDate(ds) ? null : 'needs a date column'),
-    run: (ds, rows, s) => unusualPoints(ds, rows, s),
+    run: (ds, rows, s, ctx) => unusualPoints(ds, rows, { country: ctx?.country?.() ?? null, ...s }),
   },
   {
     id: 'trend', icon: '∿', question: 'Is it growing, and when is it busiest?', blurb: 'Separate the long-term trend from the weekly and yearly pattern.',
@@ -75,6 +75,20 @@ export const TOOLS = [
     run: (ds, rows, s) => funnel(ds, rows, s),
   },
   {
+    id: 'budget', icon: '◎', question: 'Are we on target?', blurb: 'Actual against budget, target, plan or forecast: who is ahead, who is behind.',
+    why: (ds) => (targetColumns(ds).length ? null : 'needs a budget, target, plan or forecast column'),
+    run: (ds, rows, s) => budgetVsActual(ds, rows, s),
+  },
+  {
+    id: 'abtest', icon: '⚗', question: 'Did a change work?', blurb: 'Compare version A with version B (or before and after) and see if the difference is real.',
+    why: (ds, rows) => (groupingColumns(ds, rows.slice(0, 20000)).length && ds.columns.some((c) => c.type === 'boolean' || c.type === 'number') ? null : 'needs a column saying which version each row saw, and an outcome'),
+    run: (ds, rows, s) => abTest(ds, rows, s),
+  },
+  {
+    id: 'samplesize', icon: '∑', question: 'How much data do I need?', blurb: 'Plan a test: how many people you need to spot a real difference.',
+    why: () => null,
+  },
+  {
     id: 'themes', icon: '❝', question: 'What are people saying?', blurb: 'Common themes and the tone of written answers, such as comments or feedback.',
     why: (ds) => (textColumns(ds).length ? null : 'needs a column of written answers'),
     run: (ds, rows, s) => textThemes(ds, rows, s),
@@ -98,7 +112,8 @@ export function createAnalysesUI(ctx) {
     const use = SAMPLED.has(tool.id) ? ctx.sample(rows) : rows;
     // Slider positions in what-if don't change the model, so they aren't part of the key.
     const key = JSON.stringify({ ...settings, values: undefined });
-    return ctx.memo(rows, `analysis:${tool.id}:${key}`, () => tool.run(ds, use, settings));
+    const country = tool.id === 'unusual' ? ctx.country?.() ?? '' : '';
+    return ctx.memo(rows, `analysis:${tool.id}:${key}:${country}`, () => tool.run(ds, use, settings, ctx));
   }
 
   // ---------- question grid ----------
@@ -164,6 +179,7 @@ export function createAnalysesUI(ctx) {
       el('button', { class: 'btn ghost small', type: 'button', onclick: () => { state.tool = null; ctx.rerender(); } }, '← All questions'),
       el('h2', {}, el('span', { class: 'question-icon', 'aria-hidden': 'true' }, tool.icon), tool.question));
     if (tool.id === 'drivers') return el('div', { class: 'analysis-view' }, head, ctx.renderDrivers());
+    if (tool.id === 'samplesize') return el('div', { class: 'analysis-view' }, head, el('p', { class: 'muted' }, tool.blurb), sampleSizePanel(s));
     const r = run(tool);
     const controls = [];
     let details = null;
@@ -200,8 +216,9 @@ export function createAnalysesUI(ctx) {
         controls.push(control('Measure', measureOptions(ds), s.measure === undefined ? defaultMeasure(ds) : s.measure, (v) => change('unusual', { measure: v || null })));
         if (!r.error) {
           controls.push(control('Look at', [{ value: 'day', label: 'Days' }, { value: 'month', label: 'Months' }], r.unit, (v) => change('unusual', { unit: v })));
+          controls.push(ctx.countryControl?.());
           details = r.flagged.length > 0 && el('ul', { class: 'flag-list' }, r.flagged.slice(0, 20).map((p) => el('li', { class: 'card' },
-            el('strong', {}, p.label), ` ${formatNumber(p.y)} (normal ≈ ${formatNumber(p.expected)}, ${p.score > 0 ? 'higher' : 'lower'} than usual)`,
+            el('strong', {}, p.label), p.holiday && el('span', { class: 'pill' }, `🎉 ${p.holiday}`), ` ${formatNumber(p.y)} (normal ≈ ${formatNumber(p.expected)}, ${p.score > 0 ? 'higher' : 'lower'} than usual)`,
             r.unit === 'day' && el('button', { class: 'btn ghost small', type: 'button', onclick: () => ctx.filterOnDate(ds.columns.find((c) => c.type === 'date')?.name, p.key) }, 'Show these rows →'))));
         }
         break;
@@ -248,6 +265,29 @@ export function createAnalysesUI(ctx) {
         break;
       case 'funnel':
         if (!r.error) details = stepEditor(r, s);
+        break;
+      case 'budget':
+        if (!r.error) {
+          controls.push(
+            control('Actual', opt(r.actualOptions), r.actual, (v) => change('budget', { actual: v })),
+            control('Target', opt(r.targetOptions), r.target, (v) => change('budget', { target: v })),
+            r.byOptions.length > 0 && control('By', [{ value: '', label: 'Month' }, ...opt(r.byOptions)], r.by ?? '', (v) => change('budget', { by: v || null })));
+          details = table([r.by ?? 'Month', r.actual, r.target, 'Difference', '% of target'], r.rows.map((x) => [x.label, formatNumber(x.actual), formatNumber(x.target), signedCell(x.diff), x.pct == null ? '–' : pct(x.pct)]));
+        }
+        break;
+      case 'abtest':
+        if (!r.error) {
+          controls.push(
+            control('Versions in', opt(r.groupOptions), r.group, (v) => change('abtest', { group: v, a: undefined, b: undefined })),
+            control('Outcome', opt(r.outcomeOptions), r.outcome, (v) => change('abtest', { outcome: v })),
+            control('Version A', opt(r.groups), r.a, (v) => change('abtest', { a: v })),
+            control('Version B', opt(r.groups.filter((g) => g !== r.a)), r.b, (v) => change('abtest', { b: v })));
+          details = table(['', `“${r.a}”`, `“${r.b}”`], [
+            ['Rows', r.stats.na.toLocaleString('en-US'), r.stats.nb.toLocaleString('en-US')],
+            [r.stats.kind === 'rate' ? `% ${r.outcome}` : `Average ${r.outcome}`, r.stats.kind === 'rate' ? pct(r.stats.a) : formatNumber(r.stats.a), r.stats.kind === 'rate' ? pct(r.stats.b) : formatNumber(r.stats.b)],
+            ['Chance it’s just luck (p)', '', r.stats.p < 0.001 ? '< 0.001' : r.stats.p.toFixed(3)],
+          ]);
+        }
         break;
       case 'themes':
         if (!r.error) {
@@ -336,6 +376,33 @@ export function createAnalysesUI(ctx) {
       out,
       el('button', { class: 'btn ghost small', type: 'button', onclick: () => { s.values = {}; ctx.rerender(); } }, 'Reset to typical values'),
       columnPicker('Columns used to predict', model.inputOptions, model.inputs.map((i) => i.name), (cols) => change('whatif', { inputs: cols, values: {} })));
+  }
+
+  /** A calculator for planning a test: how many people per group to spot a difference. */
+  function sampleSizePanel(s) {
+    s.mode ??= 'rate';
+    const out = el('p', { class: 'whatif-result' });
+    const update = () => {
+      const n = s.mode === 'rate'
+        ? sampleSize({ baseline: Number(s.baseline ?? 10) / 100, lift: Number(s.lift ?? 2) / 100 })
+        : sampleSize({ diff: Number(s.diff ?? 5), sd: Number(s.sd ?? 20) });
+      out.replaceChildren(
+        el('span', { class: 'muted small' }, 'People needed in each group'),
+        el('strong', {}, n ? n.toLocaleString('en-US') : '–'),
+        el('span', { class: 'muted small' }, n ? `${(n * 2).toLocaleString('en-US')} in total, to spot the difference 8 times out of 10 with a 5% chance of a false alarm.` : 'Enter numbers above.'));
+    };
+    const num = (key, label, fallback, suffix) => el('label', { class: 'analysis-control' }, el('span', { class: 'muted small' }, label),
+      el('span', { class: 'form-row' }, el('input', { type: 'number', step: 'any', class: 'narrow-wide', value: s[key] ?? fallback, oninput: (e) => { s[key] = e.target.value; update(); } }), suffix && el('span', { class: 'muted small' }, suffix)));
+    const fields = s.mode === 'rate'
+      ? [num('baseline', 'Today’s rate (e.g. 10% buy)', 10, '%'), num('lift', 'Smallest change worth knowing', 2, 'percentage points')]
+      : [num('diff', 'Smallest difference worth knowing', 5), num('sd', 'Typical spread (standard deviation)', 20)];
+    update();
+    return el('section', { class: 'card whatif' },
+      el('div', { class: 'analysis-controls' },
+        control('What are you measuring?', [{ value: 'rate', label: 'A rate (e.g. % who buy)' }, { value: 'mean', label: 'An amount (e.g. spend)' }], s.mode, (v) => change('samplesize', { mode: v })),
+        fields),
+      out,
+      el('p', { class: 'muted small' }, 'Tip: the smaller the change you want to detect, the more people you need. Halving the change needs about four times the people.'));
   }
 
   function stepEditor(r, s) {

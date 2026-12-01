@@ -628,3 +628,174 @@ export function delayedEffect(ds, indices, { cause, effect, date } = {}) {
 }
 
 export { groupingColumns };
+
+// ---------- 12. on budget / target? ----------
+
+const TARGET_WORDS = /budget|target|plan(?:ned)?|goal|forecast|quota|expected|estimate/i;
+
+/** Pairs of number columns that look like actual vs target ("sales" and "sales_target"). */
+export function targetColumns(ds) {
+  return ds.columns.filter((c) => c.type === 'number' && TARGET_WORDS.test(c.name));
+}
+
+export function budgetVsActual(ds, indices, { actual, target, by } = {}) {
+  const targets = targetColumns(ds);
+  const targetCol = colByName(ds, target) ?? targets[0];
+  if (!targetCol) return { error: 'This needs a target column, such as “budget”, “target”, “plan” or “forecast”, next to the actual numbers.' };
+  const actuals = ds.columns.filter((c) => c.type === 'number' && !TARGET_WORDS.test(c.name) && !/(^|[\s_])(id|no|code)$/i.test(c.name));
+  // Default actual: the column whose name the target contains ("sales_target" → "sales"), else the first.
+  const stem = targetCol.name.replace(TARGET_WORDS, '').replace(/[\s_-]+/g, ' ').trim().toLowerCase();
+  const actualCol = colByName(ds, actual) ?? actuals.find((c) => stem && c.name.toLowerCase().replace(/[\s_-]+/g, ' ').includes(stem)) ?? actuals[0];
+  if (!actualCol) return { error: 'This needs a number column with the actual results to compare with the target.' };
+  const groups = groupingColumns(ds, indices);
+  const date = ds.columns.find((c) => c.type === 'date');
+  const byCol = colByName(ds, by) ?? groups[0] ?? null;
+  const keyOf = (i) => {
+    if (byCol) return byCol.values[i] == null ? '(missing)' : String(byCol.type === 'boolean' ? (byCol.values[i] ? 'Yes' : 'No') : byCol.values[i]);
+    return date && date.values[i] != null ? bucketLabel(dateBucket(date.values[i], 'month')) : 'All';
+  };
+  const rows = new Map();
+  for (const i of indices) {
+    const a = actualCol.values[i];
+    const t = targetCol.values[i];
+    if (a == null && t == null) continue;
+    const k = keyOf(i);
+    if (!rows.has(k)) rows.set(k, { label: k, actual: 0, target: 0 });
+    const r = rows.get(k);
+    r.actual += a ?? 0;
+    r.target += t ?? 0;
+  }
+  const list = [...rows.values()].map((r) => ({ ...r, diff: r.actual - r.target, pct: r.target ? r.actual / r.target : null }));
+  if (!list.length) return { error: 'There are no rows with both numbers.' };
+  list.sort((x, y) => x.diff - y.diff);
+  const totalA = list.reduce((s, r) => s + r.actual, 0);
+  const totalT = list.reduce((s, r) => s + r.target, 0);
+  const over = list.filter((r) => r.diff > 0);
+  const under = list.filter((r) => r.diff < 0);
+  const ahead = totalA >= totalT;
+  let answer = `Overall, ${actualCol.name} is ${formatNumber(totalA)} against a ${targetCol.name} of ${formatNumber(totalT)}: ${ahead ? 'ahead' : 'behind'} by ${formatNumber(Math.abs(totalA - totalT))} (${totalT ? pct(totalA / totalT) : '–'} of target).`;
+  if (list.length > 1) answer += ` ${over.length} of ${list.length} ${byCol ? byCol.name : 'months'} beat the target${under.length ? `; the furthest behind is “${under[0].label}” (${formatNumber(under[0].diff)})` : ''}.`;
+  return {
+    answer,
+    actual: actualCol.name,
+    target: targetCol.name,
+    by: byCol?.name ?? null,
+    actualOptions: actuals.map((c) => c.name),
+    targetOptions: targets.map((c) => c.name),
+    byOptions: groups.map((c) => c.name),
+    rows: list,
+    chart: { type: 'bar', xLabel: byCol ? byCol.name : 'Month', valueLabel: `${actualCol.name} minus ${targetCol.name}`, bars: list.slice(0, 30).map((r) => ({ label: r.label, value: r.diff, tone: r.diff >= 0 ? 'up' : 'down', note: r.pct != null ? `${pct(r.pct)} of target` : '' })), total: list.length },
+  };
+}
+
+// ---------- 13. did a change work? (A/B test) and how much data is needed ----------
+
+/** Standard normal distribution function. */
+function phi(z) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989422804014327 * Math.exp(-z * z / 2);
+  const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z > 0 ? 1 - p : p;
+}
+
+/** Two-proportion z-test. Returns { p, diff, ci }. */
+export function proportionTest(xa, na, xb, nb) {
+  const pa = xa / na;
+  const pb = xb / nb;
+  const pool = (xa + xb) / (na + nb);
+  const se = Math.sqrt(pool * (1 - pool) * (1 / na + 1 / nb));
+  const z = se ? (pb - pa) / se : 0;
+  const seDiff = Math.sqrt((pa * (1 - pa)) / na + (pb * (1 - pb)) / nb);
+  return { p: se ? 2 * (1 - phi(Math.abs(z))) : 1, diff: pb - pa, ci: [pb - pa - 1.96 * seDiff, pb - pa + 1.96 * seDiff], z };
+}
+
+/**
+ * People needed in EACH group to reliably spot a change (5% false alarms, 80% power).
+ * Proportions: from `baseline` (e.g. 0.10) to baseline + lift. Means: a difference of `diff` with spread `sd`.
+ */
+export function sampleSize({ baseline, lift, diff, sd }) {
+  const zA = 1.959964;
+  const zB = 0.841621;
+  if (baseline != null && lift != null) {
+    const p1 = baseline;
+    const p2 = baseline + lift;
+    if (!(p1 > 0 && p1 < 1 && p2 > 0 && p2 < 1 && lift !== 0)) return null;
+    const pbar = (p1 + p2) / 2;
+    return Math.ceil(((zA * Math.sqrt(2 * pbar * (1 - pbar)) + zB * Math.sqrt(p1 * (1 - p1) + p2 * (1 - p2))) ** 2) / (lift ** 2));
+  }
+  if (diff && sd) return Math.ceil(2 * ((zA + zB) ** 2) * (sd ** 2) / (diff ** 2));
+  return null;
+}
+
+export function abTest(ds, indices, { group, outcome, a, b } = {}) {
+  const groups = groupingColumns(ds, indices).filter((c) => {
+    const vals = new Set(indices.slice(0, 20000).map((i) => c.values[i]).filter((v) => v != null));
+    return vals.size >= 2 && vals.size <= 6;
+  });
+  const preferred = groups.find((c) => /variant|version|group|test|ab|arm|treatment|before|after|campaign|design/i.test(c.name)) ?? groups[0];
+  const groupCol = colByName(ds, group) ?? preferred;
+  if (!groupCol) return { error: 'This needs a column saying which version each row saw, such as “A” / “B” or “before” / “after”.' };
+  const outcomes = ds.columns.filter((c) => c !== groupCol && (c.type === 'boolean' || c.type === 'number'));
+  const outCol = colByName(ds, outcome) ?? outcomes.find((c) => c.type === 'boolean' && /convert|bought|purchase|signed|click|success|passed|yes|won/i.test(c.name)) ?? outcomes.find((c) => c.type === 'boolean') ?? outcomes[0];
+  if (!outCol) return { error: 'This needs an outcome to compare: a yes/no column (did they buy?) or a number (how much they spent).' };
+  const label = (v) => (groupCol.type === 'boolean' ? (v ? 'Yes' : 'No') : String(v));
+  const counts = new Map();
+  for (const i of indices) {
+    const v = groupCol.values[i];
+    if (v != null) counts.set(label(v), (counts.get(label(v)) ?? 0) + 1);
+  }
+  const names = [...counts.keys()].sort();
+  const ga = names.includes(a) ? a : names[0];
+  const gb = names.includes(b) && b !== ga ? b : names.find((n) => n !== ga);
+  if (!gb) return { error: `${groupCol.name} has only one group.` };
+  const rowsA = indices.filter((i) => groupCol.values[i] != null && label(groupCol.values[i]) === ga);
+  const rowsB = indices.filter((i) => groupCol.values[i] != null && label(groupCol.values[i]) === gb);
+  let answer;
+  let stats;
+  let chart;
+  let needed = null;
+  if (outCol.type === 'boolean') {
+    const xa = rowsA.filter((i) => outCol.values[i] === true).length;
+    const na = rowsA.filter((i) => outCol.values[i] != null).length;
+    const xb = rowsB.filter((i) => outCol.values[i] === true).length;
+    const nb = rowsB.filter((i) => outCol.values[i] != null).length;
+    if (!na || !nb) return { error: 'One of the groups has no answers for the outcome.' };
+    const t = proportionTest(xa, na, xb, nb);
+    const ra = xa / na;
+    const rb = xb / nb;
+    stats = { kind: 'rate', a: ra, b: rb, na, nb, ...t };
+    const rel = ra ? (rb - ra) / ra : null;
+    answer = `“${gb}”: ${pct(rb)} ${outCol.name} vs “${ga}”: ${pct(ra)}${rel != null ? ` (${rel >= 0 ? '+' : '−'}${pct(Math.abs(rel))} relative)` : ''}. ${t.p < 0.05 ? `That difference is ${t.p < 0.001 ? 'almost certainly' : 'likely'} real (${t.p < 0.001 ? 'p < 0.001' : `p = ${t.p.toFixed(3)}`}).` : `That could easily be luck (p = ${t.p.toFixed(2)}).`}`;
+    if (t.p >= 0.05 && rb !== ra) {
+      needed = sampleSize({ baseline: ra, lift: rb - ra });
+      if (needed) answer += ` To be sure about a difference this size you'd need about ${needed.toLocaleString('en-US')} per group (you have ${Math.min(na, nb).toLocaleString('en-US')}).`;
+    }
+    chart = { type: 'bar', xLabel: groupCol.name, valueLabel: `% ${outCol.name}`, bars: [{ label: ga, value: Math.round(ra * 1000) / 10 }, { label: gb, value: Math.round(rb * 1000) / 10 }], total: 2 };
+  } else {
+    const xa = numbers(rowsA.map((i) => outCol.values[i]));
+    const xb = numbers(rowsB.map((i) => outCol.values[i]));
+    if (xa.length < 2 || xb.length < 2) return { error: 'Each group needs at least two numbers.' };
+    const ma = mean(xa);
+    const mb = mean(xb);
+    const all = [...xa, ...xb];
+    const m = mean(all);
+    const sd = Math.sqrt(all.reduce((s, x) => s + (x - m) ** 2, 0) / (all.length - 1));
+    const se = Math.sqrt((sd ** 2) / xa.length + (sd ** 2) / xb.length);
+    const z = se ? (mb - ma) / se : 0;
+    const p = se ? 2 * (1 - phi(Math.abs(z))) : 1;
+    stats = { kind: 'mean', a: ma, b: mb, na: xa.length, nb: xb.length, p, diff: mb - ma };
+    answer = `Average ${outCol.name}: “${gb}” ${formatNumber(mb)} vs “${ga}” ${formatNumber(ma)} (${mb >= ma ? '+' : '−'}${formatNumber(Math.abs(mb - ma))}). ${p < 0.05 ? `That difference is ${p < 0.001 ? 'almost certainly' : 'likely'} real (${p < 0.001 ? 'p < 0.001' : `p = ${p.toFixed(3)}`}).` : `That could easily be luck (p = ${p.toFixed(2)}).`}`;
+    if (p >= 0.05 && mb !== ma) {
+      needed = sampleSize({ diff: mb - ma, sd });
+      if (needed) answer += ` To be sure about a difference this size you'd need about ${needed.toLocaleString('en-US')} per group.`;
+    }
+    chart = { type: 'bar', xLabel: groupCol.name, valueLabel: `Average ${outCol.name}`, bars: [{ label: ga, value: ma }, { label: gb, value: mb }], total: 2 };
+  }
+  return {
+    answer,
+    caution: Math.min(stats.na, stats.nb) < 30 ? 'Small groups: treat this as a first look, not proof.' : null,
+    group: groupCol.name, outcome: outCol.name, a: ga, b: gb, groups: names,
+    groupOptions: groups.map((c) => c.name), outcomeOptions: outcomes.map((c) => c.name),
+    stats, needed, chart,
+  };
+}

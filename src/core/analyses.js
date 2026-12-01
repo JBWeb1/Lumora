@@ -8,6 +8,7 @@
 import { frequencies, mean, median, numbers } from './stats.js';
 import { dateBucket, formatDate, formatNumber } from './transform.js';
 import { welchTTest } from './significance.js';
+import { holidayOn } from './holidays.js';
 
 // ---------- shared helpers ----------
 
@@ -337,7 +338,7 @@ const keyToTime = (k) => {
   return Date.UTC(y, m - 1, d);
 };
 
-export function unusualPoints(ds, indices, { date, measure = defaultMeasure(ds), unit } = {}) {
+export function unusualPoints(ds, indices, { date, measure = defaultMeasure(ds), unit, country = null } = {}) {
   const dateCol = colByName(ds, date) ?? ds.columns.find((c) => c.type === 'date');
   if (!dateCol) return { error: 'This needs a date column, to look for unusual days or months.' };
   const measureCol = measure ? colByName(ds, measure) : null;
@@ -367,7 +368,7 @@ export function unusualPoints(ds, indices, { date, measure = defaultMeasure(ds),
   const resid = pts.map((p, k) => p.y - expected[k]);
   const absDev = resid.map((r) => Math.abs(r - median(resid)));
   const spread = 1.4826 * median(absDev) || (mean(absDev) * 1.25) || 1;
-  const flagged = pts.map((p, k) => ({ ...p, label: bucketLabel(p.key), expected: expected[k], score: resid[k] / spread }))
+  const flagged = pts.map((p, k) => ({ ...p, label: bucketLabel(p.key), expected: expected[k], score: resid[k] / spread, holiday: u === 'day' ? holidayOn(p.key, country) : null }))
     .filter((p) => Math.abs(p.score) >= 3.5)
     .sort((x, y) => Math.abs(y.score) - Math.abs(x.score));
 
@@ -378,7 +379,13 @@ export function unusualPoints(ds, indices, { date, measure = defaultMeasure(ds),
   else {
     const top = flagged[0];
     const times2 = top.expected ? top.y / top.expected : null;
-    answer = `${flagged.length} ${u}${flagged.length > 1 ? 's' : ''} stand${flagged.length > 1 ? '' : 's'} out. The most unusual is ${top.label}: ${formatNumber(top.y)} ${what} when about ${formatNumber(top.expected)} was normal ${typical}${times2 && times2 > 1.5 ? ` (${times2.toFixed(1)}×)` : times2 != null && times2 < 0.67 ? ` (${Math.round((1 - times2) * 100)}% lower)` : ''}.`;
+    answer = `${flagged.length} ${u}${flagged.length > 1 ? 's' : ''} stand${flagged.length > 1 ? '' : 's'} out. The most unusual is ${top.label}${top.holiday ? ` (${top.holiday})` : ''}: ${formatNumber(top.y)} ${what} when about ${formatNumber(top.expected)} was normal ${typical}${times2 && times2 > 1.5 ? ` (${times2.toFixed(1)}×)` : times2 != null && times2 < 0.67 ? ` (${Math.round((1 - times2) * 100)}% lower)` : ''}.`;
+    const onHolidays = flagged.filter((p) => p.holiday).length;
+    if (onHolidays) {
+      answer += onHolidays === flagged.length
+        ? (flagged.length === 1 ? ' It was a public holiday.' : ' All of them were public holidays.')
+        : ` ${onHolidays} of them ${onHolidays === 1 ? 'was a public holiday' : 'were public holidays'}.`;
+    }
   }
   return {
     answer,
@@ -387,7 +394,7 @@ export function unusualPoints(ds, indices, { date, measure = defaultMeasure(ds),
     chart: {
       type: 'line', xIsDate: true, unit: u, xLabel: dateCol.name, yLabel: measureCol ? `Total ${measureCol.name}` : 'Rows',
       points: pts.map((p) => ({ x: p.x, y: p.y })),
-      highlights: flagged.slice(0, 20).map((p) => ({ x: p.x, y: p.y, label: `${p.label}: ${formatNumber(p.y)} (normal ≈ ${formatNumber(p.expected)})` })),
+      highlights: flagged.slice(0, 20).map((p) => ({ x: p.x, y: p.y, label: `${p.label}${p.holiday ? ` · ${p.holiday}` : ''}: ${formatNumber(p.y)} (normal ≈ ${formatNumber(p.expected)})` })),
     },
   };
 }
