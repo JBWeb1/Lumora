@@ -4,6 +4,7 @@ import { dateBucket, aggregate, groupKey, naturalOrder, withUnit } from './trans
 import { describe, frequencies, histogram, isNum, linearRegression, pearson } from './stats.js';
 import { forecastSeries } from './forecast.js';
 import { holidayOn } from './holidays.js';
+import { detectRegion, matchPlace } from './geo.js';
 
 export const CHART_TYPES = {
   histogram: { label: 'Histogram', term: 'histogram' },
@@ -13,6 +14,7 @@ export const CHART_TYPES = {
   box: { label: 'Box plot', term: 'box' },
   stacked: { label: 'Stacked bars', term: 'bar' },
   calendar: { label: 'Calendar heatmap', term: 'line' },
+  map: { label: 'Map', term: 'bar' },
 };
 
 const MAX_SERIES = 6;
@@ -29,6 +31,8 @@ const isGroupable = (c) => c && (c.type === 'category' || c.type === 'boolean' |
 /** Choose the most informative chart for the selected columns and explain why. */
 export function suggestChart(xCol, yCol) {
   if (!xCol) return { type: null, reason: 'Pick a column to plot.' };
+  const placeRegion = isGroupable(xCol) && (!yCol || yCol.type === 'number') ? detectRegion((xCol.values ?? []).slice(0, 20000)) : null;
+  if (placeRegion) return { type: 'map', reason: `${xCol.name} holds ${placeRegion === 'us' ? 'US states' : 'countries'}, so a map shows ${yCol ? yCol.name : 'the number of rows'} where it happens. Switch to a bar chart to rank them.` };
   if (!yCol) {
     if (xCol.type === 'number') return { type: 'histogram', reason: `A histogram shows how the values of ${xCol.name} are distributed: where they cluster and how spread out they are.` };
     if (xCol.type === 'date') return { type: 'line', reason: `A line chart counts rows over time, showing when activity in ${xCol.name} rises and falls.` };
@@ -253,6 +257,29 @@ export function buildChartData(dataset, indices, { type, x, y = null, agg = 'mea
     if (!bars.length) return { error: 'Nothing to plot.' };
     const total = bars.length;
     return { type, xLabel: xCol.name, valueLabel: yCol ? `Total ${withUnit(yCol)}` : 'Rows', colorLabel: colorCol.name, legend: labels.map((label) => ({ label })), bars: bars.slice(0, MAX_BARS), total };
+  }
+
+  if (type === 'map') {
+    // Shade each country or US state by its total (or average) of a number column, or its row count.
+    if (!isGroupable(xCol)) return { error: 'A map needs a column of country or US state names on the X axis.' };
+    if (yCol && yCol.type !== 'number') yCol = null;
+    const xv = col(xCol);
+    const region = detectRegion(xv);
+    if (!region) return { error: `Lumora couldn't recognise the values of ${xCol.name} as countries or US states. Names (Kenya), short codes (KE, KEN) and US state abbreviations (TX) all work.` };
+    const yv = yCol ? col(yCol) : null;
+    const groups = new Map();
+    const unmatched = new Set();
+    xv.forEach((v, k) => {
+      if (v == null) return;
+      const place = matchPlace(v, region);
+      if (!place) return unmatched.add(String(v));
+      if (!groups.has(place)) groups.set(place, []);
+      groups.get(place).push(yv ? yv[k] : 1);
+    });
+    const fn = yCol ? agg : 'count';
+    const places = [...groups.entries()].map(([place, vals]) => ({ place, value: aggregate(vals, fn) })).filter((p) => isNum(p.value)).sort((a, b) => b.value - a.value);
+    if (!places.length) return { error: 'Nothing to plot.' };
+    return { type, region, xLabel: xCol.name, valueLabel: yCol ? `${agg} of ${withUnit(yCol)}` : 'Rows', places, unmatched: [...unmatched].slice(0, 20) };
   }
 
   if (type === 'calendar') {

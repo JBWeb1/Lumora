@@ -785,3 +785,13 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .template-card:hover { border-color: var(--accent); }
 .changed-to { font-weight: 700; color: var(--accent); }
 .chart .cal-day.holiday { stroke: var(--warn); stroke-width: 1.5; }
+
+/* ---------- maps (v1.3) ---------- */
+.chart .map-area { stroke: var(--surface); stroke-width: .6; fill: var(--surface-2); }
+.chart .map-area.none { fill: var(--surface-2); }
+.chart .map-area.l1 { fill: color-mix(in srgb, var(--accent) 18%, var(--surface-2)); }
+.chart .map-area.l2 { fill: color-mix(in srgb, var(--accent) 38%, var(--surface-2)); }
+.chart .map-area.l3 { fill: color-mix(in srgb, var(--accent) 58%, var(--surface-2)); }
+.chart .map-area.l4 { fill: color-mix(in srgb, var(--accent) 78%, var(--surface-2)); }
+.chart .map-area.l5 { fill: var(--accent); }
+.chart path.map-area:hover { stroke: var(--text); stroke-width: 1.2; }

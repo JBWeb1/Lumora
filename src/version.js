@@ -1,10 +1,17 @@
 // The app version. Bump it (together with package.json, sw.js and the changelog)
 // for every release: that change is what tells installed copies to update.
 // `npm test` fails if the four ever disagree.
-export const VERSION = '1.2.0';
+export const VERSION = '1.3.0';
 
 /** User-facing release notes, newest first. Shown in "What's new". */
 export const CHANGELOG = [
+  {
+    version: '1.3.0',
+    date: '2026-12-01',
+    items: [
+      'Maps: a column of countries or US states becomes a shaded map, picked automatically. Names, short codes (ZA, KEN, TX) and nicknames (UK, USA) all work; anything not recognised is listed so you can fix it. Works offline.',
+    ],
+  },
   {
     version: '1.2.0',
     date: '2026-12-01',

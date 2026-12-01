@@ -1168,6 +1168,8 @@ function chartSheet(data, title) {
       return { name: 'Chart data', headers: [data.xLabel, data.valueLabel], types: ['text', 'number'], rows: data.bars.map((b) => [b.label, b.value]), chart: chart('bar', [1]) };
     case 'stacked':
       return { name: 'Chart data', headers: [data.xLabel, ...data.legend.map((l) => l.label)], types: ['text', ...data.legend.map(() => 'number')], rows: data.bars.map((b) => [b.label, ...b.parts]), chart: chart('bar', data.legend.map((_, k) => k + 1)) };
+    case 'map':
+      return { name: 'Chart data', headers: [data.xLabel, data.valueLabel], types: ['text', 'number'], rows: data.places.map((x) => [x.place, x.value]), chart: chart('bar', [1]) };
     case 'calendar':
       return { name: 'Chart data', headers: ['Date', data.valueLabel], types: ['date', 'number'], rows: data.cells.filter((c) => c.value != null).map((c) => [c.day, c.value]), chart: chart('line', [1]) };
     case 'histogram':
@@ -1228,6 +1230,9 @@ function chartNotes(data) {
   } else if (data.type === 'histogram') {
     const s = data.stats;
     notes.push(['The dashed lines mark the ', termLink('mean'), ` (${formatNumber(s.mean)}) and `, termLink('median'), ` (${formatNumber(s.median)}).`, Math.abs(s.skew) >= 1 ? ` They differ because the data is ${s.skew > 0 ? 'right' : 'left'}-skewed.` : '']);
+  } else if (data.type === 'map') {
+    notes.push(`Darker means more. ${data.places.length} ${data.region === 'us' ? 'states' : 'countries'} have data.`);
+    if (data.unmatched.length) notes.push(`Not on the map (name not recognised): ${data.unmatched.join(', ')}. Use Clean → Find and replace to fix the spelling.`);
   } else if (data.type === 'bar' && data.total > data.bars.length) {
     notes.push(`Showing the top ${data.bars.length} of ${data.total} groups.`);
   } else if (data.type === 'box') {

@@ -63,7 +63,7 @@ for (const sample of ['coffee', 'students']) {
   await step(`${sample}: every chart type`, async () => {
     await p.click('.tab:has-text("Chart")');
     const types = await p.$$eval('.chart-controls select:nth-of-type(1)', () => null);
-    for (const type of ['auto', 'histogram', 'bar', 'scatter', 'line', 'box', 'stacked', 'calendar']) {
+    for (const type of ['auto', 'histogram', 'bar', 'scatter', 'line', 'box', 'stacked', 'calendar', 'map']) {
       const sel = p.locator('.chart-controls select').nth(2);
       await sel.selectOption(type);
       await p.waitForTimeout(80);

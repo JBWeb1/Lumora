@@ -3,6 +3,7 @@
 import { el, svg } from './dom.js';
 import { niceTicks } from '../core/stats.js';
 import { formatDate, formatNumber } from '../core/transform.js';
+import { loadShapes, shapesToPaths } from '../core/geo.js';
 
 const W = 720;
 const H = 380;
@@ -401,6 +402,38 @@ export function calendarChart(data) {
   ]);
 }
 
+/** A shaded map of countries or US states. The outlines load the first time a map is shown. */
+export function mapChart(data) {
+  const w = W;
+  const h = data.region === 'us' ? 450 : 400;
+  const values = data.places.map((p) => p.value);
+  const max = Math.max(...values);
+  const min = Math.min(0, ...values);
+  const level = (v) => Math.max(1, Math.ceil(((v - min) / (max - min || 1)) * 5));
+  const byPlace = new Map(data.places.map((p) => [p.place, p.value]));
+  const shapes = svg('g', { class: 'map-shapes' }, svg('text', { class: 'tick', x: w / 2, y: h / 2, 'text-anchor': 'middle' }, 'Loading map…'));
+  const steps = [1, 2, 3, 4, 5].map((l) => min + ((max - min) * l) / 5);
+  const legend = svg('g', { class: 'map-legend' },
+    steps.map((v, k) => [
+      svg('rect', { class: `map-area l${k + 1}`, x: 20 + k * 52, y: h - 34, width: 50, height: 12 }),
+      svg('text', { class: 'tick', x: 20 + k * 52 + 50, y: h - 10, 'text-anchor': 'end' }, `≤${formatNumber(v)}`),
+    ]),
+    svg('text', { class: 'axis-title', x: 20, y: h - 44 }, data.valueLabel));
+  const chart = frame(w, h, `Map of ${data.valueLabel} by ${data.xLabel}`, [shapes, legend]);
+  loadShapes(data.region).then((list) => {
+    // Antarctica takes a lot of room; leave it out unless the data mentions it.
+    const shown = list.filter((s) => s.name !== 'Antarctica' || byPlace.has('Antarctica'));
+    const paths = shapesToPaths(shown, data.region, w - 20, h - 70);
+    shapes.replaceChildren(...paths.map((p) => {
+      const v = byPlace.get(p.name);
+      return svg('path', { class: `map-area ${v == null ? 'none' : `l${level(v)}`}`, d: p.d, transform: 'translate(10,6)', 'data-tip': `${p.name}: ${v == null ? 'no data' : formatNumber(v)}` });
+    }));
+  }).catch(() => {
+    shapes.replaceChildren(svg('text', { class: 'tick', x: w / 2, y: h / 2, 'text-anchor': 'middle' }, 'The map outlines could not be loaded (are you offline?).'));
+  });
+  return chart;
+}
+
 /** The numbers behind a chart, as a plain table (for "Show the numbers" and screen readers). */
 export function chartTable(data) {
   let headers;
@@ -425,6 +458,10 @@ export function chartTable(data) {
     case 'box':
       headers = [data.groupLabel ?? '', 'Rows', 'Min', 'Q1', 'Median', 'Q3', 'Max'];
       rows = data.groups.map((g) => [g.label, g.stats.count, ...[g.stats.min, g.stats.q1, g.stats.median, g.stats.q3, g.stats.max].map(formatNumber)]);
+      break;
+    case 'map':
+      headers = [data.xLabel, data.valueLabel];
+      rows = data.places.map((p) => [p.place, formatNumber(p.value)]);
       break;
     case 'calendar':
       headers = ['Date', data.valueLabel];
@@ -477,6 +514,7 @@ export function renderChart(data) {
   switch (data.type) {
     case 'stacked': return stackedBarChart(data);
     case 'calendar': return calendarChart(data);
+    case 'map': return mapChart(data);
     case 'histogram': return histogramChart(data);
     case 'bar': return barChart(data);
     case 'scatter': return scatterChart(data);

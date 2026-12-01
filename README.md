@@ -18,6 +18,7 @@ Drop in a spreadsheet and Lumora tells you what is inside in plain English. It f
 - **Key drivers.** Pick a column and see every other column ranked by how much of its variation it explains, with plain-English explanations and a reminder that related does not mean caused.
 - **Dashboards.** Switch the Report tab to *Dashboard* to see pinned items as tiles, filter every tile with one click, present full screen, or save a self-contained web page.
 - **Describe this data in words.** A short written summary (quality, trend, latest change, where it comes from, what goes with it) that you can add to the report and edit.
+- **Maps.** Columns of countries or US states become shaded maps automatically (names, ISO codes and common nicknames are recognised; outlines from Natural Earth and the US Census Bureau, see assets/geo/LICENSE.txt).
 - **More charts.** One line per group, stacked bars, and a calendar heatmap; notes on line charts; *Show the numbers* under every chart; units ($, %) in chart labels.
 - **Reports.** Pin charts, summaries, answers and key drivers, add notes, reorder them, then print or save as PDF. Report items stay live, so they update when the data is cleaned and follow renamed columns.
 - **Auto-save and projects.** Work is saved in the browser as you go and listed under "Continue where you left off" on the start screen. **Save project** downloads a `.lumora` file (data, cleaning steps, settings and report) that you can reopen or share.
@@ -122,6 +123,7 @@ src/core/                 Pure, tested logic (no DOM):
   analyses.js               change breakdown, group comparison, unusual days, 80/20, text themes
   story.js                  plain-English summary of a dataset
   codegen.js                cleaning steps as text or a pandas script
+  geo.js                    map outlines, place-name matching, Equal Earth projection
   goals.js                  goals checked against the latest period
   versions.js               compare two versions of a file
   holidays.js               public holidays (Easter and observed days included)

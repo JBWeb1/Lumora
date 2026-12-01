@@ -6,7 +6,7 @@
 // told an update is ready and switches over (immediately when idle, or when the user
 // agrees if they have work open). Old caches are deleted afterwards.
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const CACHE = `lumora-${VERSION}`;
 
 // Everything the app needs to run offline. `npm test` checks this list is complete.
@@ -15,6 +15,9 @@ const APP_FILES = [
   './index.html',
   './styles.css',
   './manifest.webmanifest',
+  './assets/geo/LICENSE.txt',
+  './assets/geo/countries-110m.json',
+  './assets/geo/us-states-albers.json',
   './assets/logo-32.png',
   './assets/logo-64.png',
   './assets/logo-192.png',
@@ -35,6 +38,7 @@ const APP_FILES = [
   './src/core/encoding.js',
   './src/core/forecast.js',
   './src/core/formula.js',
+  './src/core/geo.js',
   './src/core/goals.js',
   './src/core/forms.js',
   './src/core/health.js',
