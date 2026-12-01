@@ -90,6 +90,8 @@ export function stepToPython(step) {
       return `df = df.melt(id_vars=[c for c in df.columns if c not in ${list(step.columns)}], value_vars=${list(step.columns)}, var_name=${py(step.nameColumn || 'Column')}, value_name=${py(step.valueColumn || 'Value')}, ignore_index=False).sort_index(kind="stable").reset_index(drop=True)  # keep each row's values together`;
     case 'widen':
       return `df = df.pivot_table(index=${step.keys?.length ? list(step.keys) : `[c for c in df.columns if c not in [${py(step.from)}, ${py(step.values)}]]`}, columns=${py(step.from)}, values=${py(step.values)}, aggfunc="${step.combine === 'mean' ? 'mean' : 'sum'}").reset_index()`;
+    case 'editCell':
+      return `df.iloc[${step.row}, df.columns.get_loc(${py(step.column)})] = ${step.value === '' ? 'None' : py(step.value)}`;
     case 'append':
       return `other = pd.read_csv(${py(`${step.data.name}.csv`)})  # the file that was added\ndf = pd.concat([df, other], ignore_index=True)`;
     case 'join':

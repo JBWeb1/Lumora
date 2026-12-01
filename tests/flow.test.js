@@ -202,3 +202,13 @@ test('practice challenges have answers worked out from the data', async () => {
   const d = datasetFromText(sampleCSV('coffee'), 'coffee.csv');
   assert.equal(checkChallenge(rain, d, rain.answer(d) + 1).correct, false);
 });
+
+test('editing one cell is a replayable step', async () => {
+  const { datasetFromText } = await import('../src/core/infer.js');
+  const d = datasetFromText('name,score\nAda,90\nBob,7\n', 'x.csv');
+  const out = applyStep(d, { op: 'editCell', row: 1, column: 'score', value: '70', was: '7' });
+  assert.deepEqual(out.columns[1].values, [90, 70]);
+  assert.deepEqual(d.columns[1].values, [90, 7], 'the original is untouched');
+  assert.match(describeStep({ op: 'editCell', row: 1, column: 'score', value: '70', was: '7' }), /Change row 2 of score to "70" \(was "7"\)/);
+  assert.throws(() => applyStep(d, { op: 'editCell', row: 5, column: 'score', value: '1' }), /no longer exists/);
+});

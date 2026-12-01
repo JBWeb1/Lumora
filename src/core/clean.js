@@ -361,6 +361,15 @@ export function applyStep(ds, step) {
       }
       return out;
     }
+    case 'editCell': {
+      // Fix one value by hand. `row` is the row's position at this step (steps replay in order).
+      const i = indexOf(ds, step.column);
+      const col = ds.columns[i];
+      if (!Number.isInteger(step.row) || step.row < 0 || step.row >= ds.rowCount) throw new StepError(`Row ${Number(step.row) + 1} no longer exists.`);
+      const raw = col.raw.slice();
+      raw[step.row] = String(step.value ?? '');
+      return withColumn(ds, i, makeColumn(col.name, raw, col.type, col.inferredType));
+    }
     case 'append':
       return appendRows(ds, step.data, { sourceColumn: step.sourceColumn ?? null, baseLabel: step.baseLabel ?? ds.name, otherLabel: step.data.name });
     case 'join':
@@ -392,6 +401,7 @@ export function describeStep(step) {
       return `Merge ${n} spelling variant${n === 1 ? '' : 's'} in ${step.column}`;
     }
     case 'split': return `Split ${step.column} on "${step.by}"`;
+    case 'editCell': return `Change row ${step.row + 1} of ${step.column} to ${step.value === '' ? 'blank' : `"${step.value}"`}${step.was != null ? ` (was "${step.was}")` : ''}`;
     case 'unpivot': return `Turn ${step.columns.length} columns (${step.columns.slice(0, 3).join(', ')}${step.columns.length > 3 ? ', …' : ''}) into rows of ${step.nameColumn || 'Column'} and ${step.valueColumn || 'Value'}`;
     case 'widen': return `Turn the values of ${step.from} into columns, filled with ${step.values}`;
     case 'segments': return `New column ${step.name}: ${step.k} natural groups from ${step.columns.join(', ')}`;

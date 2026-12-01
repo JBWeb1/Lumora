@@ -6,7 +6,7 @@ import { readXlsx } from './core/xlsx.js';
 import { describe, extent, frequencies, histogram, numbers, correlationMatrix, correlationStrength } from './core/stats.js';
 import {
   AGGREGATIONS, FILTER_OPS, NO_VALUE_OPS, aggregate, applyFilters, datasetToCSV, formatDate, formatNumber, formatValue,
-  groupBy, pivotTable, pivotToTable, searchRows, sortIndices, toCSV,
+  groupBy, groupKey, pivotTable, pivotToTable, searchRows, sortIndices, toCSV,
 } from './core/transform.js';
 import { OVERVIEW_SAMPLE, overviewData } from './core/overview.js';
 import { CHART_TYPES, buildChartData, suggestChart } from './core/chartspec.js';
@@ -36,6 +36,7 @@ import { summaryText, writeSummary } from './core/story.js';
 import { stepsToPython, stepsToText } from './core/codegen.js';
 import { dataUrl, nameFromUrl } from './core/links.js';
 import { CHALLENGES, checkChallenge } from './core/challenges.js';
+import { routeQuestion } from './core/route.js';
 import { decodeText, isLumoraFile } from './core/encoding.js';
 
 // ---------- state ----------
@@ -79,6 +80,7 @@ const state = {
   reportMode: 'report', // 'report' | 'dashboard'
   dashboardFilter: { column: null, value: null }, // one-click filter applied to every dashboard tile
   source: null, // { url, fetched } when the data came from a web link (so it can be refreshed)
+  goals: [], // targets shown on the Overview and dashboard (batch 2)
 };
 
 let indices = [];
@@ -244,6 +246,7 @@ function loadDataset(ds, overview = null) {
   // The background loader already computed the Overview for all rows; reuse it.
   if (overview && indices.length === ds.rowCount) memo(indices, 'overview', () => overview);
   update({ keepRows: true });
+  if (!navigator.webdriver) setTimeout(() => startTour(), 600);
 }
 
 function loadText(text, fileName) {
@@ -614,6 +617,7 @@ function lessonCard(lesson) {
 
 // Analyses tab ("What do you want to find out?"). Key drivers lives inside it now.
 const analysesUI = createAnalysesUI({
+  speakButton: (getText) => speakButton(getText),
   dataset: () => state.dataset,
   rows: () => indices,
   sample: (rows) => analysisRows(rows),
@@ -634,8 +638,8 @@ const analysesUI = createAnalysesUI({
   },
 });
 
-function openAnalysis(id) {
-  analysesUI.open(id);
+function openAnalysis(id, settings) {
+  analysesUI.open(id, settings);
   state.tab = 'analyses';
   render();
   window.scrollTo(0, 0);
@@ -797,7 +801,7 @@ function columnCard(col, index, summary) {
   let body;
   if (summary.stats) {
     const d = summary.stats;
-    body = [sparkHistogram(summary.bins), statLine([['mean', d.mean, 'mean'], ['median', d.median, 'median'], ['min', d.min], ['max', d.max]])];
+    body = [sparkHistogram(summary.bins), statLine([['mean', d.mean, 'mean'], ['median', d.median, 'median'], ['min', d.min], ['max', d.max]], col)];
   } else if (summary.range) {
     body = el('p', { class: 'muted' }, `${formatDate(summary.range[0])} → ${formatDate(summary.range[1])}`);
   } else if (summary.top) {
@@ -829,8 +833,45 @@ function columnCard(col, index, summary) {
     el('button', { class: 'btn ghost small', type: 'button', onclick: () => openProfile(index) }, 'Details'));
 }
 
-function statLine(items) {
-  return el('dl', { class: 'stat-line' }, items.map(([label, v, term]) => el('div', {}, el('dt', {}, term ? termLink(term, label) : label), el('dd', {}, formatNumber(v)))));
+function statLine(items, col = null) {
+  const FN = { mean: 'mean', median: 'median', min: 'min', max: 'max' };
+  return el('dl', { class: 'stat-line' }, items.map(([label, v, term]) => el('div', {}, el('dt', {}, term ? termLink(term, label) : label),
+    el('dd', {}, col && FN[label] ? numberButton(formatNumber(v), () => explainNumber({ fn: FN[label], col, rows: indices, value: v })) : formatNumber(v)))));
+}
+
+// ---------- "how was this worked out?" ----------
+
+const HOW = {
+  count: (n) => `Counts the ${plural(n, 'row')}.`,
+  distinct: (n, m, col) => `Counts how many different values of ${col.name} appear among the ${plural(m, 'filled-in value')}.`,
+  sum: (n, m, col) => `Adds up the ${plural(m, 'value')} of ${col.name}.`,
+  mean: (n, m, col, xs) => `Adds up the ${plural(m, 'value')} of ${col.name} (total ${formatNumber(xs.reduce((a, b) => a + b, 0))}) and divides by ${m.toLocaleString('en-US')}.`,
+  median: (n, m, col) => `Sorts the ${plural(m, 'value')} of ${col.name} from low to high and takes the middle one${m % 2 ? '' : ' (the average of the two middle values, as there is an even number)'}.`,
+  min: (n, m, col) => `The lowest of the ${plural(m, 'value')} of ${col.name}.`,
+  max: (n, m, col) => `The highest of the ${plural(m, 'value')} of ${col.name}.`,
+  std: (n, m, col) => `How far the ${plural(m, 'value')} of ${col.name} typically are from their average: the square root of the average squared distance from the mean.`,
+};
+
+function numberButton(text, onClick) {
+  return el('button', { class: 'num-btn', type: 'button', title: 'How was this worked out?', onclick: (e) => { e.stopPropagation(); onClick(); } }, text);
+}
+
+/** Explain one number: what was calculated, from which rows, and let the person see them. */
+function explainNumber({ fn, col = null, rows, value, where = '', showRows = null }) {
+  const values = col ? rows.map((i) => col.values[i]).filter((v) => v != null) : [];
+  const nums = col && col.type === 'number' ? values : [];
+  const missing = col ? rows.length - values.length : 0;
+  const sample = (col ? rows.filter((i) => col.values[i] != null) : rows).slice(0, 12)
+    .map((i) => (col ? formatValue(col.values[i], col.type) : `row ${i + 1}`));
+  openDialog('How was this worked out?',
+    el('p', { class: 'explain-value' }, formatNumber(value)),
+    el('p', {}, `${HOW[fn]?.(rows.length, values.length, col, nums) ?? ''}${where ? ` Only rows where ${where}.` : ''}`),
+    missing > 0 && el('p', { class: 'muted small' }, `${plural(missing, 'row')} with no ${col.name} ${missing === 1 ? 'was' : 'were'} skipped.`),
+    el('p', { class: 'muted small' }, `${col ? 'Values used' : 'Rows used'}: ${sample.join(', ')}${(col ? values.length : rows.length) > sample.length ? ', …' : ''}`),
+    state.filters.length > 0 && el('p', { class: 'muted small' }, `Your filters apply too: ${state.filters.map(describeFilter).join('; ')}.`),
+    el('div', { class: 'dialog-actions' },
+      showRows && el('button', { class: 'btn primary small', type: 'button', onclick: () => { $dialog.close(); showRows(); } }, 'Show these rows in the table'),
+      el('button', { class: 'btn small', type: 'button', onclick: () => $dialog.close() }, 'Close')));
 }
 
 function openProfile(index) {
@@ -906,9 +947,10 @@ function renderTable() {
             el('td', { class: 'rownum' }, i + 1),
             cols().map((c) => {
               const v = c.values[i];
+              const edit = { ondblclick: (e) => editCell(e.currentTarget, i, c), onkeydown: (e) => { if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); editCell(e.currentTarget, i, c); } }, tabindex: '0', title: 'Double-click (or Enter) to edit' };
               return v == null
-                ? el('td', { class: 'missing' }, c.raw[i] ? c.raw[i] : '—')
-                : el('td', { class: c.type === 'number' ? 'num' : '' }, c.type === 'number' ? c.raw[i] : formatValue(v, c.type));
+                ? el('td', { class: 'missing', ...edit }, c.raw[i] ? c.raw[i] : '—')
+                : el('td', { class: c.type === 'number' ? 'num' : '', ...edit }, c.type === 'number' ? c.raw[i] : formatValue(v, c.type));
             })))))),
       el('div', { class: 'pager' },
         el('span', { class: 'muted' }, rows.length ? `Rows ${t.page * PAGE_SIZE + 1}–${t.page * PAGE_SIZE + pageRows.length} of ${rows.length.toLocaleString('en-US')}` : 'No matching rows'),
@@ -928,10 +970,32 @@ function renderTable() {
       el('div', { class: 'toolbar-actions' },
         el('button', { class: 'btn small', onclick: () => download(`${state.dataset.name}-filtered.csv`, datasetToCSV(state.dataset, indices)) }, '⇩ CSV'),
         el('button', { class: 'btn small', onclick: () => exportExcel(`${state.dataset.name}${state.filters.length ? ' filtered' : ''}`, [datasetSheet(state.dataset, indices)]) }, '⇩ Excel'))),
-    state.learn && el('p', { class: 'muted small' }, 'Click a column header to sort. Missing values are shown as — and always sort last.'),
+    state.learn && el('p', { class: 'muted small' }, 'Click a column header to sort. Double-click a cell to fix its value (it becomes an undoable cleaning step). Missing values are shown as — and always sort last.'),
     body);
   draw();
   return wrap;
+}
+
+/** Edit one cell in place. Saving adds an "editCell" cleaning step, so it can be undone. */
+function editCell(td, row, col) {
+  if (td.querySelector('input')) return;
+  const was = col.raw[row] ?? '';
+  const input = el('input', { type: 'text', class: 'cell-input', value: was, 'aria-label': `New value for ${col.name}, row ${row + 1}` });
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save && input.value !== was) addStep({ op: 'editCell', row, column: col.name, value: input.value, was });
+    else render();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  td.replaceChildren(input);
+  input.focus();
+  input.select();
 }
 
 // ---------- chart builder ----------
@@ -1102,6 +1166,25 @@ function chartNotes(data) {
 const DATE_UNITS = [['day', 'day'], ['month', 'month'], ['year', 'year'], ['weekday', 'day of week']].map(([value, label]) => ({ value, label }));
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+/** Explain one cell of a summary table, e.g. the total revenue for Saturdays. */
+function explainSummaryCell(s, byCol, label, agg, value) {
+  const unit = s.dateUnit;
+  const rows = indices.filter((i) => String(groupKey(byCol, byCol.values[i], unit)) === label);
+  const col = agg.column == null ? null : cols()[agg.column];
+  const where = `${byCol.name}${byCol.type === 'date' ? ` (${unit})` : ''} is ${label}`;
+  let showRows = null;
+  if (label !== '(missing)' && (byCol.type === 'category' || byCol.type === 'boolean' || byCol.type === 'text' || (byCol.type === 'date' && unit === 'day'))) {
+    showRows = () => {
+      state.filters.push({ column: colIndex(byCol.name), op: byCol.type === 'date' ? 'on' : 'is', value: label });
+      state.tab = 'table';
+      state.table.page = 0;
+      update();
+      window.scrollTo(0, 0);
+    };
+  }
+  explainNumber({ fn: agg.fn, col, rows, value, where, showRows });
+}
+
 /** Write sheets to an .xlsx file and download it. */
 async function exportExcel(fileBase, sheets) {
   if (sheets.some((sh) => sh.rows.length > EXCEL_MAX_ROWS)) toast(`Excel holds at most ${EXCEL_MAX_ROWS.toLocaleString('en-US')} rows per sheet, so only the first ones were exported.`);
@@ -1222,7 +1305,7 @@ function renderSummarize() {
       el('div', { class: 'card table-scroll' },
         el('table', { class: 'data-table' },
           el('thead', {}, el('tr', {}, result.headers.map((h, j) => el('th', { class: j ? 'num' : '' }, h)))),
-          el('tbody', {}, result.rows.slice(0, 500).map((r) => el('tr', {}, r.map((v, j) => el('td', { class: j ? 'num' : '' }, j ? formatNumber(v) : String(v)))))))),
+          el('tbody', {}, result.rows.slice(0, 500).map((r) => el('tr', {}, r.map((v, j) => el('td', { class: j ? 'num' : '' }, j ? (Number.isFinite(v) ? numberButton(formatNumber(v), () => explainSummaryCell(s, byCol, String(r[0]), s.aggs[j - 1], v)) : formatNumber(v)) : String(v)))))))),
       bars && bars.length > 0 && el('div', { class: 'card chart-card' },
         chartWithTable({ type: 'bar', xLabel: result.headers[0], valueLabel: result.headers[firstValueCol], bars: bars.slice(0, 30) }))),
     el('div', { class: 'toolbar' },
@@ -2011,6 +2094,17 @@ function recentWorkSection() {
 // ---------- ask ----------
 
 function answerQuestion(question) {
+  // Deeper questions ("why did revenue drop?") open the matching analysis.
+  const route = routeQuestion(question, state.dataset);
+  if (route) {
+    state.ask = { question, parsed: null };
+    analysesUI.open(route.tool, route.settings);
+    state.tab = 'analyses';
+    render();
+    window.scrollTo(0, 0);
+    toast(`Understood as: ${route.understood}`, 'info');
+    return;
+  }
   state.ask = { question, parsed: parseQuestion(question, state.dataset) };
   render();
   scheduleSave();
@@ -2024,11 +2118,47 @@ function renderAsk() {
     el('form', { class: 'ask-form', onsubmit: (e) => { e.preventDefault(); answerQuestion(input.value); } },
       el('span', { class: 'ask-icon', 'aria-hidden': 'true' }, '✦'),
       input,
+      speechInput() && el('button', {
+        class: 'icon-btn mic-btn', type: 'button', title: 'Ask by speaking', 'aria-label': 'Ask by speaking',
+        onclick: (e) => listen(e.currentTarget, (text) => { input.value = text; answerQuestion(text); }),
+      }, '🎤'),
       el('button', { class: 'btn primary', type: 'submit' }, 'Ask')),
     a.parsed ? renderAnswer(a.parsed) : el('div', { class: 'ask-examples' },
       el('span', { class: 'muted small' }, 'Try:'),
       examples.map((q) => el('button', { class: 'example-chip', type: 'button', onclick: () => answerQuestion(q) }, q)),
       el('span', { class: 'muted small kbd-hint' }, 'Press / to ask from anywhere')));
+}
+
+// ---------- voice ----------
+
+const speechInput = () => globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition ?? null;
+
+function listen(button, onText) {
+  const Rec = speechInput();
+  if (!Rec) return;
+  const rec = new Rec();
+  rec.lang = navigator.language || 'en-US';
+  rec.interimResults = false;
+  button.classList.add('listening');
+  toast('Listening… ask your question.', 'info');
+  rec.onresult = (e) => onText(e.results[0][0].transcript);
+  rec.onerror = (e) => toast(e.error === 'not-allowed' ? 'Lumora needs permission to use the microphone.' : 'Didn’t catch that. Try again, or type the question.');
+  rec.onend = () => button.classList.remove('listening');
+  rec.start();
+}
+
+/** "Read aloud" for answers and summaries (uses the device's own voices, offline). */
+function speakButton(getText) {
+  if (!globalThis.speechSynthesis) return null;
+  return el('button', {
+    class: 'btn ghost small speak-btn', type: 'button', title: 'Read aloud',
+    onclick: () => {
+      if (speechSynthesis.speaking) return speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(getText());
+      u.lang = navigator.language || 'en-US';
+      speechSynthesis.speak(u);
+    },
+  }, '🔊 Read aloud');
 }
 
 /** Compute a summary spec ({ by, dateUnit, aggs, sort, limit }) on some rows. */
@@ -2313,6 +2443,7 @@ function showSummary() {
     el('div', { class: 'story' }, sections.map((s) => el('section', {}, el('h3', {}, s.heading), el('p', {}, s.text)))),
     el('div', { class: 'dialog-actions' },
       el('button', { class: 'btn primary small', type: 'button', onclick: () => { $dialog.close(); addSummaryToReport(); } }, '📌 Add to report'),
+      speakButton(() => summaryText(sections)),
       el('button', {
         class: 'btn small', type: 'button',
         onclick: async () => {
@@ -2437,6 +2568,64 @@ function restoreFocus(key) {
   target?.focus({ preventScroll: true });
 }
 
+// ---------- undo and redo for everything ----------
+// After each change, the settings that matter (filters, charts, summaries, report, cleaning
+// steps) are remembered, so Ctrl+Z / Ctrl+Shift+Z step back and forth through all of them.
+
+const history = { past: [], future: [], last: null, restoring: false };
+const HISTORY_LIMIT = 100;
+
+function snapshot() {
+  if (history.restoring || !state.dataset || state.page) return;
+  const view = viewByNames();
+  delete view.tab;
+  const key = JSON.stringify([view, state.report, state.goals]);
+  const last = history.last;
+  if (last && last.original === state.original && last.steps === state.steps && last.key === key) return;
+  if (last && last.original === state.original) {
+    history.past.push(last);
+    if (history.past.length > HISTORY_LIMIT) history.past.shift();
+    history.future = [];
+  } else {
+    history.past = [];
+    history.future = [];
+  }
+  history.last = { key, view, report: structuredClone(state.report), goals: structuredClone(state.goals), steps: state.steps, original: state.original };
+}
+
+function restoreSnapshot(snap) {
+  history.restoring = true;
+  try {
+    if (snap.steps !== state.steps && !setSteps(snap.steps)) return false;
+    restoreView({ ...snap.view, tab: state.tab });
+    state.report = structuredClone(snap.report);
+    state.goals = structuredClone(snap.goals);
+    history.last = snap;
+    update();
+    return true;
+  } finally {
+    history.restoring = false;
+  }
+}
+
+function undoAny() {
+  if (!history.past.length) return toast('Nothing to undo.', 'info');
+  const current = history.last;
+  if (restoreSnapshot(history.past.pop())) {
+    history.future.push(current);
+    toast('↶ Undone', 'info');
+  }
+}
+
+function redoAny() {
+  if (!history.future.length) return toast('Nothing to redo.', 'info');
+  const current = history.last;
+  if (restoreSnapshot(history.future.pop())) {
+    history.past.push(current);
+    toast('↷ Redone', 'info');
+  }
+}
+
 function render() {
   const scrollY = window.scrollY;
   const focus = focusKey();
@@ -2452,6 +2641,12 @@ function render() {
   clear($app).append(view);
   window.scrollTo(0, scrollY);
   restoreFocus(focus);
+  snapshot();
+  const undoBtn = document.getElementById('undo-btn');
+  const redoBtn = document.getElementById('redo-btn');
+  undoBtn.hidden = redoBtn.hidden = !loaded;
+  undoBtn.disabled = !history.past.length;
+  redoBtn.disabled = !history.future.length;
 }
 
 // ---------- form maker ----------
@@ -2531,6 +2726,70 @@ $learn.addEventListener('change', () => {
   store.set('learn', state.learn);
   render();
 });
+
+// ---------- display and accessibility ----------
+
+const DISPLAY = [
+  ['large-text', 'Larger text', 'Makes all text about 20% bigger.'],
+  ['high-contrast', 'High contrast', 'Stronger colours and borders, easier to read in bright light or with low vision.'],
+  ['reduce-motion', 'Less motion', 'Turns off animations and smooth scrolling.'],
+];
+const applyDisplay = () => {
+  const on = store.get('display', {});
+  for (const [cls] of DISPLAY) document.documentElement.classList.toggle(cls, Boolean(on[cls]));
+};
+applyDisplay();
+
+function openDisplaySettings() {
+  const on = store.get('display', {});
+  openDialog('Display and accessibility',
+    el('div', { class: 'display-options' }, DISPLAY.map(([cls, label, help]) => el('label', { class: 'display-option' },
+      el('input', { type: 'checkbox', checked: Boolean(on[cls]), onchange: (e) => { store.set('display', { ...store.get('display', {}), [cls]: e.target.checked }); applyDisplay(); } }),
+      el('span', {}, el('strong', {}, label), el('span', { class: 'muted small' }, help))))),
+    el('p', { class: 'muted small' }, 'Keyboard: Tab moves between controls, arrow keys read the values in a focused chart, Ctrl+K searches everything, Ctrl+Z and Ctrl+Shift+Z undo and redo, and / jumps to the question box.'),
+    el('div', { class: 'dialog-actions' }, el('button', { class: 'btn small', type: 'button', onclick: () => { $dialog.close(); if (state.dataset) goTab('overview'); setTimeout(() => startTour(true), 300); } }, 'Take the tour again')));
+}
+document.getElementById('a11y-btn').addEventListener('click', openDisplaySettings);
+
+// ---------- first-time tour ----------
+
+const TOUR = [
+  ['.health-banner', 'Your data’s health', 'Lumora checks every file for duplicates, typos and blanks, and scores it out of 100. “Review and fix” cleans it in a click.'],
+  ['.ask', 'Ask in plain English', 'Type or say a question, like “why did revenue drop in May?”, or tap one of the ready-made questions below it.'],
+  ['.tabs .tab:nth-child(2)', 'Analyses', 'Twelve questions that fit your data, each answered in one sentence with the chart that backs it up.'],
+  ['.tabs .tab:nth-child(8)', 'Report and dashboard', 'Pin any answer or chart with 📌. Your report turns into a dashboard you can filter, present or share.'],
+  ['#palette-btn', 'Find anything', 'Press Ctrl+K to search every tab, column and action. ↶ and ↷ undo and redo anything.'],
+];
+
+function startTour(force = false) {
+  if (!force && store.get('toured', false)) return;
+  store.set('toured', true);
+  let k = 0;
+  const box = el('div', { class: 'tour', role: 'dialog', 'aria-live': 'polite' });
+  const end = () => {
+    document.querySelector('.tour-target')?.classList.remove('tour-target');
+    box.remove();
+  };
+  const show = () => {
+    document.querySelector('.tour-target')?.classList.remove('tour-target');
+    while (k < TOUR.length && !document.querySelector(TOUR[k][0])) k++;
+    if (k >= TOUR.length) return end();
+    const [sel, title, text] = TOUR[k];
+    const target = document.querySelector(sel);
+    target.classList.add('tour-target');
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    box.replaceChildren(
+      el('p', { class: 'muted small' }, `Tip ${k + 1} of ${TOUR.length}`),
+      el('h3', {}, title),
+      el('p', {}, text),
+      el('div', { class: 'tour-actions' },
+        el('button', { class: 'btn ghost small', type: 'button', onclick: end }, 'Skip'),
+        el('button', { class: 'btn primary small', type: 'button', onclick: () => { k++; show(); } }, k === TOUR.length - 1 ? 'Done' : 'Next →')));
+    box.querySelector('.btn.primary').focus();
+  };
+  document.body.append(box);
+  show();
+}
 
 const $theme = document.getElementById('theme-btn');
 const applyTheme = (t) => {
@@ -2613,6 +2872,12 @@ function paletteCommands() {
   if (state.source) add('Action', '↻', 'Refresh data from the link', refreshFromLink, 'update latest reload');
   add('App', '📝', 'Form maker: make a form to collect data', openFormMaker, 'survey questionnaire collect sign up');
   add('App', '◐', 'Switch dark / light mode', () => $theme.click(), 'theme');
+  add('App', 'Aa', 'Display and accessibility (larger text, high contrast)', openDisplaySettings, 'font size zoom contrast motion keyboard');
+  if (state.dataset) {
+    add('App', '↶', 'Undo', undoAny, 'back');
+    add('App', '↷', 'Redo', redoAny, 'forward');
+    add('App', '🧭', 'Take the tour', () => { goTab('overview'); setTimeout(() => startTour(true), 300); }, 'help guide');
+  }
   add('App', '💡', `${state.learn ? 'Turn off' : 'Turn on'} Learn mode`, () => $learn.click(), 'explanations tips');
   add('App', '★', "What's new", () => showWhatsNew(), 'changelog version');
   SAMPLES.forEach((smp) => add('Practice data', smp.emoji, `Open practice data: ${smp.name}`, () => loadSample(smp.id), 'sample example'));
@@ -2685,11 +2950,19 @@ window.addEventListener('keydown', (e) => {
     document.querySelector('.ask-input')?.focus();
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && state.dataset && state.steps.length && !e.target.closest?.('input, textarea, select')) {
-    e.preventDefault();
-    undo();
+  if ((e.ctrlKey || e.metaKey) && state.dataset && !state.page && !e.target.closest?.('input, textarea, select')) {
+    const key = e.key.toLowerCase();
+    if (key === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      undoAny();
+    } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+      e.preventDefault();
+      redoAny();
+    }
   }
 });
+document.getElementById('undo-btn').addEventListener('click', undoAny);
+document.getElementById('redo-btn').addEventListener('click', redoAny);
 
 installTooltip(document.getElementById('tooltip'));
 

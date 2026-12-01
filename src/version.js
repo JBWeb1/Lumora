@@ -1,10 +1,23 @@
 // The app version. Bump it (together with package.json, sw.js and the changelog)
 // for every release: that change is what tells installed copies to update.
 // `npm test` fails if the four ever disagree.
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 /** User-facing release notes, newest first. Shown in "What's new". */
 export const CHANGELOG = [
+  {
+    version: '1.1.0',
+    date: '2026-12-01',
+    items: [
+      'Ask deeper questions in the question box, like “why did revenue drop in September by promotion?” or “where do people drop off?”, and Lumora opens the right analysis with the right settings.',
+      'Click any underlined number (averages, totals, summary cells) to see how it was worked out and which rows went into it.',
+      'Undo and redo everything (filters, charts, summaries, report, cleaning) with ↶ ↷ or Ctrl+Z and Ctrl+Shift+Z.',
+      'Fix a value by double-clicking a cell in the table. Each edit is a cleaning step you can undo.',
+      'Speak your question with 🎤, and have answers and summaries read aloud.',
+      'Display settings (Aa): larger text, high contrast and less motion. Charts work with the keyboard: Tab to a chart and use the arrow keys.',
+      'A short first-time tour of the main features.',
+    ],
+  },
   {
     version: '1.0.0',
     date: '2026-10-27',

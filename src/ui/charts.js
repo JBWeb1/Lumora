@@ -23,7 +23,8 @@ function extent(values) {
 const truncate = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 function frame(width, height, label, children) {
-  return svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'chart', role: 'img', 'aria-label': label }, children);
+  // Focusable: arrow keys step through the values (see installTooltip in dom.js).
+  return svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'chart', role: 'img', tabindex: '0', 'aria-label': `${label}. Use the arrow keys to hear each value.` }, children);
 }
 
 function timeTicks(lo, hi) {

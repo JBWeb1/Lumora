@@ -90,4 +90,38 @@ export function installTooltip(tip) {
   document.addEventListener('mousemove', show);
   document.addEventListener('mouseleave', () => (tip.hidden = true));
   document.addEventListener('scroll', () => (tip.hidden = true), true);
+
+  // Keyboard: Tab to a chart, then arrow keys step through its bars or points and the
+  // tooltip shows each value (screen readers hear it through the live tooltip).
+  const showAt = (target) => {
+    tip.textContent = target.getAttribute('data-tip');
+    tip.hidden = false;
+    const b = target.getBoundingClientRect();
+    const r = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(b.left + b.width / 2 - r.width / 2, window.innerWidth - r.width - 8))}px`;
+    tip.style.top = `${Math.max(8, b.top - r.height - 10)}px`;
+  };
+  tip.setAttribute('role', 'status');
+  tip.setAttribute('aria-live', 'polite');
+  document.addEventListener('keydown', (e) => {
+    const chart = e.target.closest?.('svg.chart');
+    if (!chart || !['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const items = [...chart.querySelectorAll('[data-tip]')];
+    if (!items.length) return;
+    e.preventDefault();
+    let k = items.findIndex((n) => n.classList.contains('kbd-focus'));
+    items[k]?.classList.remove('kbd-focus');
+    if (e.key === 'Home') k = 0;
+    else if (e.key === 'End') k = items.length - 1;
+    else k = (k + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+    if (k < 0) k = 0;
+    items[k].classList.add('kbd-focus');
+    showAt(items[k]);
+  });
+  document.addEventListener('focusout', (e) => {
+    if (e.target.matches?.('svg.chart')) {
+      e.target.querySelector('.kbd-focus')?.classList.remove('kbd-focus');
+      tip.hidden = true;
+    }
+  });
 }

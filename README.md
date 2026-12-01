@@ -25,6 +25,7 @@ Drop in a spreadsheet and Lumora tells you what is inside in plain English. It f
 - **Column profiles.** Each column gets a mini histogram or top values, plus a full statistics panel (mean, median, quartiles, IQR, skewness, outliers, …).
 - **Chart builder with "Auto" mode.** Choose columns and Lumora picks a histogram, bar, scatter (with trend line and R²), line (with moving average) or box plot, and explains *why* it chose that chart.
 - **"Is this real, or just luck?"** Below each chart, Lumora runs the right significance test (correlation test, Welch's t-test, one-way ANOVA or chi-square). It explains the p-value, the effect size and the confidence interval in plain English.
+- **Easy by design.** Deeper questions typed (or spoken 🎤) in the question box open the right analysis. Click any underlined number to see how it was worked out and which rows went into it. Undo and redo everything (↶ ↷, Ctrl+Z / Ctrl+Shift+Z). Double-click a table cell to fix it. Answers can be read aloud. Display settings for larger text, high contrast and less motion; keyboard-friendly charts (arrow keys read each value); a short first-time tour.
 - **Analyses: "What do you want to find out?"** Pick a plain question and Lumora answers in one sentence, with the chart and details behind it. It shows only the questions your data can answer and chooses sensible settings (it measures revenue rather than an ID, compares weekends with weekdays, and allows for busy Saturdays when looking for unusual days):
   - *Why did it change?* Breaks the change between two periods down by the groups that caused it.
   - *How do two groups differ?* Every number side by side, with a "real or luck?" verdict.
@@ -115,6 +116,7 @@ src/core/                 Pure, tested logic (no DOM):
   analyses.js               change breakdown, group comparison, unusual days, 80/20, text themes
   story.js                  plain-English summary of a dataset
   codegen.js                cleaning steps as text or a pandas script
+  route.js                  sends deeper questions to the right analysis
   links.js                  web links (Google Sheets, GitHub) to direct CSV
   challenges.js             practice challenges with answers computed from the data
   analyses-more.js          natural groups, what-if model, return rates, funnels, trend/pattern, delayed effects

@@ -150,6 +150,7 @@ export function createAnalysesUI(ctx) {
     const notes = [r.partial, r.warning, r.caution, r.quality && `The groups are ${r.quality}.`].filter(Boolean);
     return [
       el('p', { class: 'analysis-answer' }, r.answer),
+      !compact && ctx.speakButton?.(() => r.answer),
       notes.map((n) => el('p', { class: 'muted small analysis-note' }, `ⓘ ${n}`)),
       r.chart && el('div', { class: 'card chart-card' }, chartWithTable(r.chart)),
       !compact && r.patternChart && el('div', { class: 'card chart-card' }, el('h3', {}, 'The weekly pattern'), chartWithTable(r.patternChart)),
@@ -358,8 +359,9 @@ export function createAnalysesUI(ctx) {
       const tool = TOOLS.find((t) => t.id === state.tool);
       return tool ? renderTool(tool) : renderHub();
     },
-    open(id) {
+    open(id, settings = null) {
       state.tool = TOOLS.some((t) => t.id === id) ? id : null;
+      if (state.tool && settings) state.settings[id] = { ...settings };
     },
     current: () => state.tool,
     /** The questions that fit the data, for shortcuts elsewhere (e.g. the Overview). */
