@@ -11,6 +11,8 @@ import {
   newResponse, readResponses, responsesFile, responsesToDataset, sanitizeForm, shareLink, summarizeField,
 } from '../core/forms.js';
 import { datasetToCSV, formatNumber } from '../core/transform.js';
+import { isClosed, isSheetUrl, isShown, MAX_PHOTO_CHARS, newSheetKey, readSheetResponses, sheetPayload, sheetScript } from '../core/forms.js';
+import qrcode from '../vendor/qrcode.js';
 import { deleteFormRecord, listFormRecords, saveFormRecord } from './storage.js';
 
 const RATING_SCALES = [3, 5, 7, 10];
@@ -170,7 +172,10 @@ export function createFormsUI(ctx) {
           id: 'form-reply', type: 'email', value: form.replyTo ?? '', placeholder: 'you@example.com',
           oninput: (e) => { form.replyTo = isEmail(e.target.value) ? e.target.value.trim() : ''; persist(); },
         }),
-        el('p', { class: 'muted small' }, 'People who fill in a shared link get a button that emails their answers to this address.')),
+        el('p', { class: 'muted small' }, 'People who fill in a shared link get a button that emails their answers to this address.'),
+        el('label', { class: 'field-label', for: 'form-closes' }, 'Last day for answers (optional)'),
+        el('input', { id: 'form-closes', type: 'date', value: form.closes ?? '', oninput: (e) => { form.closes = e.target.value; persist(); } }),
+        el('p', { class: 'muted small' }, 'After this day the shared link shows “This form is closed”.')),
       responses.length > 0 && el('p', { class: 'note' }, `ⓘ This form already has ${ctx.plural(responses.length, 'response')}. Renaming questions or options is fine; deleting a question hides its answers.`),
       form.fields.map((q, k) => questionEditor(q, k, structural)),
       el('section', { class: 'card add-question' },
@@ -231,6 +236,7 @@ export function createFormsUI(ctx) {
       q.type === 'rating' && el('div', { class: 'form-row' },
         el('label', { class: 'muted small' }, 'Scale'),
         select(RATING_SCALES.map((n) => ({ value: n, label: `1 to ${n}` })), q.scale ?? 5, (v) => { q.scale = Number(v); structural(); }, { 'aria-label': 'Rating scale' })),
+      k > 0 && showIfEditor(q, form.fields.slice(0, k), structural),
       el('div', { class: 'q-foot' },
         el('label', { class: 'q-required' }, el('input', { type: 'checkbox', checked: q.required, onchange: (e) => { q.required = e.target.checked; persist(); } }), ' Required'),
         el('span', { class: 'q-tools' },
@@ -243,10 +249,51 @@ export function createFormsUI(ctx) {
           }, '✕'))));
   }
 
+  /** "Only show this question if <earlier question> is <answer>". */
+  function showIfEditor(q, earlier, structural) {
+    const usable = earlier.filter((p) => ['choice', 'checkboxes', 'yesno', 'rating'].includes(p.type));
+    if (!usable.length) return null;
+    const cond = q.showIf;
+    const ref = usable.find((p) => p.id === cond?.field);
+    const answers = (p) => (p.type === 'yesno' ? [['yes', 'Yes'], ['no', 'No']] : p.type === 'rating' ? Array.from({ length: p.scale ?? 5 }, (_, j) => [String(j + 1), String(j + 1)]) : p.options.map((o) => [o, o]));
+    return el('div', { class: 'form-row show-if' },
+      el('span', { class: 'muted small' }, 'Show this question'),
+      select([{ value: '', label: 'always' }, ...usable.map((p) => ({ value: p.id, label: `only if “${p.label}” is…` }))], ref?.id ?? '', (v) => {
+        if (!v) delete q.showIf;
+        else q.showIf = { field: v, equals: answers(usable.find((p) => p.id === v))[0][0] };
+        structural();
+      }, { 'aria-label': 'When to show this question' }),
+      ref && select(answers(ref).map(([value, label]) => ({ value, label })), cond.equals, (v) => { q.showIf = { ...q.showIf, equals: v }; structural(); }, { 'aria-label': 'Answer that shows this question' }));
+  }
+
+  /** Shrink a photo before it travels in an answer (max 800 px, JPEG). */
+  function shrinkPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(img.src);
+        let q = 0.75;
+        let url = canvas.toDataURL('image/jpeg', q);
+        while (url.length > MAX_PHOTO_CHARS && q > 0.3) url = canvas.toDataURL('image/jpeg', (q -= 0.15));
+        resolve(url);
+      };
+      img.onerror = () => reject(new Error('That file isn’t a photo Lumora can read.'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
   // ---------- filling in ----------
 
-  function fieldInput(q, inputs, id) {
-    const set = (v) => { inputs[q.id] = v; };
+  function fieldInput(q, inputs, id, changed = () => {}) {
+    const set = (v) => {
+      inputs[q.id] = v;
+      changed();
+    };
     const v = inputs[q.id];
     const group = (type, options, isChecked, onChange) => el('div', { class: `choice-group${q.type === 'rating' ? ' rating' : ''}` },
       options.map(([value, label]) => el('label', { class: 'choice' },
@@ -277,6 +324,24 @@ export function createFormsUI(ctx) {
         return group('radio', [['yes', 'Yes'], ['no', 'No']], (o) => v === o, (o) => set(o));
       case 'rating':
         return group('radio', Array.from({ length: q.scale ?? 5 }, (_, k) => [String(k + 1), String(k + 1)]), (o) => String(v) === o, (o) => set(Number(o)));
+      case 'photo': {
+        const preview = el('div', { class: 'photo-preview' }, v ? el('img', { src: v, alt: 'Your photo' }) : null);
+        const input = el('input', {
+          id, type: 'file', accept: 'image/*', capture: 'environment',
+          onchange: async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            try {
+              const url = await shrinkPhoto(file);
+              set(url);
+              preview.replaceChildren(el('img', { src: url, alt: 'Your photo' }));
+            } catch (err) {
+              ctx.toast(err.message);
+            }
+          },
+        });
+        return el('div', { class: 'photo-input' }, input, preview);
+      }
       default:
         return el('input', { id, type: 'text', value: v ?? '', oninput: (e) => set(e.target.value) });
     }
@@ -289,10 +354,10 @@ export function createFormsUI(ctx) {
       const id = `fill-${q.id}`;
       errorNodes[q.id] = el('p', { class: 'field-error', id: `${id}-error`, 'aria-live': 'polite' });
       const single = !['choice', 'checkboxes', 'yesno', 'rating'].includes(q.type) || (q.type === 'choice' && q.options.length > MANY_OPTIONS);
-      const input = fieldInput(q, inputs, id);
+      const input = fieldInput(q, inputs, id, () => updateShown());
       input.setAttribute('aria-describedby', `${id}-error`);
       const title = [q.label || `Question ${k + 1}`, q.required && el('span', { class: 'req', title: 'Required' }, ' *')];
-      return el('fieldset', { class: 'fill-field', 'data-field': q.id },
+      return el('fieldset', { class: 'fill-field', 'data-field': q.id, hidden: !isShown(q, inputs) },
         single ? el('label', { class: 'fill-label', for: id }, title) : el('legend', { class: 'fill-label' }, title),
         q.help && el('p', { class: 'muted small fill-help' }, q.help),
         input,
@@ -321,6 +386,13 @@ export function createFormsUI(ctx) {
       form.fields.some((q) => q.required) && el('p', { class: 'muted small' }, el('span', { class: 'req' }, '*'), ' Required')),
     fields,
     el('button', { class: 'btn primary', type: 'submit' }, submitLabel));
+    // Show or hide questions that depend on an earlier answer, as answers change.
+    function updateShown() {
+      for (const q of form.fields) {
+        const node = formEl.querySelector(`[data-field="${q.id}"]`);
+        if (node) node.hidden = !isShown(q, inputs);
+      }
+    }
     return formEl;
   }
 
@@ -355,6 +427,7 @@ export function createFormsUI(ctx) {
         el('strong', {}, ctx.plural(responses.length, 'response')),
         el('div', { class: 'toolbar-actions' },
           el('button', { class: 'btn primary small', type: 'button', disabled: !responses.length, onclick: () => ctx.analyze(dataset()) }, 'Analyse in Lumora →'),
+          form.sheetUrl && form.sheetKey && el('button', { class: 'btn small', type: 'button', onclick: fetchFromSheet }, '↻ Get answers from Google Sheet'),
           el('button', { class: 'btn small', type: 'button', onclick: openImport }, '⇪ Import answers…'),
           el('button', { class: 'btn small', type: 'button', disabled: !responses.length, onclick: () => { const ds = dataset(); download(`${form.title} responses.csv`, datasetToCSV(ds, [...Array(ds.rowCount).keys()])); } }, '⇩ CSV'),
           el('button', { class: 'btn small', type: 'button', disabled: !responses.length, title: 'A file you can import into this form on another device', onclick: () => download(`${form.title} responses.json`, JSON.stringify(responsesFile(form, responses)), 'application/json') }, '⇩ Responses file'))),
@@ -381,7 +454,27 @@ export function createFormsUI(ctx) {
               }, '✕')))))))));
   }
 
-  const show = (v) => (v == null ? '—' : Array.isArray(v) ? v.join(', ') : v === true ? 'Yes' : v === false ? 'No' : String(v));
+  const show = (v) => {
+    if (typeof v === 'string' && v.startsWith('data:image/')) return el('img', { class: 'photo-thumb', src: v, alt: 'Photo' });
+    if (typeof v === 'string' && v.startsWith('https://drive.google.com/')) return el('a', { href: v, target: '_blank', rel: 'noopener' }, 'Photo in Drive');
+    return v == null ? '—' : Array.isArray(v) ? v.join(', ') : v === true ? 'Yes' : v === false ? 'No' : String(v);
+  };
+
+  async function fetchFromSheet() {
+    const rec = ui.record;
+    ctx.toast('Getting answers from your Google Sheet…', 'info');
+    try {
+      const res = await fetch(`${rec.form.sheetUrl}?key=${encodeURIComponent(rec.form.sheetKey)}`);
+      const incoming = readSheetResponses(rec.form, await res.json());
+      const { responses, added } = mergeResponses(rec.responses, incoming);
+      rec.responses = responses;
+      persist({ now: true });
+      ctx.toast(added ? `✓ ${ctx.plural(added, 'new response')} from the sheet.` : 'No new answers in the sheet yet.', 'info');
+      rerender();
+    } catch (err) {
+      ctx.toast(`Couldn’t read the sheet: ${err.message === 'Failed to fetch' ? 'check the web app is deployed with access “Anyone”.' : err.message}`);
+    }
+  }
 
   function summaryCard(q, s) {
     const body = [];
@@ -394,6 +487,7 @@ export function createFormsUI(ctx) {
         el('span', { class: 'mini-track' }, el('span', { class: 'mini-fill', style: { width: `${(c.count / most) * 100}%` } })),
         el('span', { class: 'mini-pct' }, String(c.count))))));
     }
+    if (s.photos) body.push(s.photos.length ? el('div', { class: 'photo-row' }, s.photos.map((p) => show(p))) : el('p', { class: 'muted small' }, 'No photos yet.'));
     if (s.latest) body.push(s.latest.length ? el('ul', { class: 'latest-answers' }, s.latest.map((a) => el('li', {}, a))) : el('p', { class: 'muted small' }, 'No answers yet.'));
     return el('article', { class: 'card summary-card' },
       el('h3', {}, el('span', { class: 'muted', 'aria-hidden': 'true' }, `${FIELD_TYPES[q.type].icon} `), q.label),
@@ -474,6 +568,16 @@ export function createFormsUI(ctx) {
           el('button', { class: 'btn primary small', type: 'button', onclick: () => copyText(link, 'Link') }, 'Copy link'),
           el('a', { class: 'btn small', href: mail }, 'Email the link')),
         link.length > 6000 && el('p', { class: 'muted small' }, 'This form is long, so its link is long too. Some email and chat apps cut very long links; if that happens, send the form file instead.')),
+      link.length <= 2500 && (() => {
+        const code = qrSvg(link);
+        return el('section', { class: 'card qr-card' },
+          code,
+          el('div', {},
+            el('h3', {}, 'QR code'),
+            el('p', { class: 'muted' }, 'Print it on a poster, a table card or a receipt: people point their phone camera at it to open the form.'),
+            el('button', { class: 'btn small', type: 'button', onclick: () => downloadQr(code, form.title) }, '⇩ Download for printing (PNG)')));
+      })(),
+      sheetSection(form),
       el('section', { class: 'card' },
         el('h3', {}, 'How answers come back'),
         el('ol', { class: 'how-list' },
@@ -485,7 +589,73 @@ export function createFormsUI(ctx) {
       el('section', { class: 'card' },
         el('h3', {}, 'Or send the form as a file'),
         el('p', { class: 'muted' }, 'People open the file in Lumora (Open file) and fill it in there. Useful when links get cut off, or for offline teams.'),
-        el('button', { class: 'btn small', type: 'button', onclick: () => download(`${form.title} form.json`, JSON.stringify(form, null, 2), 'application/json') }, '⇩ Download the form')));
+        el('button', { class: 'btn small', type: 'button', onclick: () => { const { sheetKey, ...shared } = form; void sheetKey; download(`${form.title} form.json`, JSON.stringify(shared, null, 2), 'application/json'); } }, '⇩ Download the form')));
+  }
+
+  /** A QR code (SVG) for a link, for posters, tables and receipts. */
+  function qrSvg(text) {
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+    const qr = qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    const cells = [];
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) cells.push(`M${c + 4},${r + 4}h1v1h-1z`);
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${n + 8} ${n + 8}`);
+    svg.setAttribute('class', 'qr');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'QR code for the form link');
+    svg.innerHTML = `<rect width="${n + 8}" height="${n + 8}" fill="#fff"/><path d="${cells.join('')}" fill="#011132"/>`;
+    return svg;
+  }
+
+  function downloadQr(svgNode, name) {
+    const size = 1024;
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const g = canvas.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.drawImage(img, 0, 0, size, size);
+      canvas.toBlob((blob) => download(`${name} QR code.png`, blob, 'image/png'));
+    };
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svgNode))}`;
+  }
+
+  /** Connect a Google Sheet: answers arrive there by themselves, and Lumora reads them back. */
+  function sheetSection(form) {
+    if (!form.sheetKey) {
+      form.sheetKey = newSheetKey();
+      persist();
+    }
+    const url = el('input', { type: 'url', class: 'share-link', value: form.sheetUrl ?? '', placeholder: 'https://script.google.com/macros/s/…/exec', 'aria-label': 'Google Sheet web app address' });
+    return el('section', { class: 'card' },
+      el('h3', {}, form.sheetUrl ? '✓ Answers go to your Google Sheet' : 'Collect answers in a Google Sheet automatically'),
+      el('p', { class: 'muted' }, 'Instead of people sending you answer codes, their answers can land straight in a Google Sheet you own. Lumora then reads them back with one click. Photos are saved to your Google Drive.'),
+      el('ol', { class: 'how-list' },
+        el('li', {}, 'Create a new Google Sheet (sheets.new).'),
+        el('li', {}, 'In the sheet, choose Extensions → Apps Script. Delete what is there, paste the script below, and click Save.'),
+        el('li', {}, 'Click Deploy → New deployment → choose type “Web app” → Execute as “Me”, Who has access “Anyone” → Deploy, and allow access.'),
+        el('li', {}, 'Copy the Web app URL and paste it below. Then share the form link (or QR code) as usual.')),
+      el('div', { class: 'form-row' },
+        el('button', { class: 'btn small', type: 'button', onclick: () => copyText(sheetScript(form), 'Script') }, '⧉ Copy the script'),
+        el('span', { class: 'muted small' }, 'The script contains a private key for this form: keep it to yourself.')),
+      el('form', {
+        class: 'form-row',
+        onsubmit: (e) => {
+          e.preventDefault();
+          const v = url.value.trim();
+          if (v && !isSheetUrl(v)) return ctx.toast('That isn’t an Apps Script web app address. It should look like https://script.google.com/macros/s/…/exec');
+          form.sheetUrl = v;
+          persist({ now: true });
+          ctx.toast(v ? '✓ Saved. Share the link again: new answers will go to your sheet.' : 'Disconnected from the sheet.', 'info');
+          rerender();
+        },
+      }, url, el('button', { class: 'btn primary small', type: 'submit' }, form.sheetUrl ? 'Update' : 'Connect')),
+      form.sheetUrl && el('p', { class: 'muted small' }, 'Changed your questions? Copy the script again and use Deploy → Manage deployments → Edit → New version, so the sheet’s columns match.'));
   }
 
   // ---------- the page a respondent sees ----------
@@ -533,12 +703,22 @@ export function createFormsUI(ctx) {
       },
     }, 'Make your own copy of this form');
 
+    if (isClosed(form)) {
+      return el('div', { class: 'respond-page' },
+        el('section', { class: 'card fill-form' },
+          el('h2', {}, form.title),
+          el('p', {}, `This form closed on ${new Date(`${form.closes}T00:00:00`).toLocaleDateString()}, so it no longer accepts answers. Thank you for your interest.`)),
+        own);
+    }
     if (r.code) {
       const mail = form.replyTo && `mailto:${encodeURIComponent(form.replyTo)}?subject=${encodeURIComponent(`Answers: ${form.title}`)}&body=${encodeURIComponent(`Here are my answers to “${form.title}”:\n\n${r.code}\n\n(Import this code in Lumora → Responses → Import answers.)`)}`;
       return el('div', { class: 'respond-page' },
-        el('section', { class: 'card fill-form thanks' },
-          el('h2', {}, '✓ Thank you! One last step'),
-          el('p', {}, 'Your answers are ready but haven’t been sent yet. Send them to whoever shared this form with you:'),
+        r.sent === 'sent' ? el('section', { class: 'card fill-form thanks' },
+          el('h2', {}, '✓ Thank you! Your answers were sent.'),
+          el('p', { class: 'muted' }, 'If you want a copy, or the person asks you to send them again, use the code below.')) : null,
+        el('section', { class: `card fill-form thanks${r.sent === 'sent' ? ' backup' : ''}` },
+          r.sent !== 'sent' && el('h2', {}, r.sent === 'sending' ? 'Sending your answers…' : '✓ Thank you! One last step'),
+          r.sent !== 'sent' && el('p', {}, r.sent === 'failed' ? 'Your answers couldn’t be sent automatically (are you offline?). Send them this way instead:' : 'Your answers are ready but haven’t been sent yet. Send them to whoever shared this form with you:'),
           mail
             ? el('a', { class: 'btn primary', href: mail }, `Email my answers to ${form.replyTo}`)
             : null,
@@ -547,7 +727,7 @@ export function createFormsUI(ctx) {
           el('div', { class: 'dialog-actions' },
             el('button', { class: mail ? 'btn small' : 'btn primary small', type: 'button', onclick: () => copyText(r.code, 'Answer code') }, 'Copy code'),
             el('button', { class: 'btn small', type: 'button', onclick: () => download(`${form.title} my answers.json`, JSON.stringify(responsesFile(form, [r.response])), 'application/json') }, '⇩ Save as a file'),
-            el('button', { class: 'btn ghost small', type: 'button', onclick: () => { r.code = null; r.response = null; r.inputs = {}; rerender(); window.scrollTo(0, 0); } }, 'Fill in again')),
+            el('button', { class: 'btn ghost small', type: 'button', onclick: () => { r.code = null; r.response = null; r.sent = null; r.inputs = {}; rerender(); window.scrollTo(0, 0); } }, 'Fill in again')),
           el('p', { class: 'muted small' }, 'Nothing was uploaded: your answers stay on this device until you send them.')),
         own);
     }
@@ -558,6 +738,15 @@ export function createFormsUI(ctx) {
         onSubmit: (values) => {
           r.response = newResponse(values);
           r.code = encodeResponse(form, r.response);
+          if (form.sheetUrl) {
+            // Straight into the owner's Google Sheet. "no-cors": the reply can't be read, so a
+            // network error is the only failure we can see; the answer code stays as a backup.
+            r.sent = 'sending';
+            fetch(form.sheetUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: sheetPayload(form, r.response) })
+              .then(() => { r.sent = 'sent'; })
+              .catch(() => { r.sent = 'failed'; })
+              .finally(() => rerender());
+          }
           rerender();
           window.scrollTo(0, 0);
         },

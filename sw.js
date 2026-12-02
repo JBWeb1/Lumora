@@ -6,7 +6,7 @@
 // told an update is ready and switches over (immediately when idle, or when the user
 // agrees if they have work open). Old caches are deleted afterwards.
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const CACHE = `lumora-${VERSION}`;
 
 // Everything the app needs to run offline. `npm test` checks this list is complete.
@@ -54,6 +54,7 @@ const APP_FILES = [
   './src/core/recipe.js',
   './src/core/route.js',
   './src/core/samples.js',
+  './src/core/sharelink.js',
   './src/core/significance.js',
   './src/core/stats.js',
   './src/core/templates.js',
@@ -71,6 +72,7 @@ const APP_FILES = [
   './src/ui/native.js',
   './src/ui/storage.js',
   './src/ui/updates.js',
+  './src/vendor/qrcode.js',
 ];
 
 self.addEventListener('install', (event) => {

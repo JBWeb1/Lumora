@@ -41,6 +41,7 @@ import { evaluateGoal, GOAL_FNS, GOAL_PERIODS } from './core/goals.js';
 import { compareVersions as compareFileVersions, describeComparison } from './core/versions.js';
 import { COUNTRIES, guessCountry } from './core/holidays.js';
 import { buildFromTemplate, fittingTemplates } from './core/templates.js';
+import { decodeShare, encodeShare, LONG_LINK_CHARS, MAX_LINK_CHARS } from './core/sharelink.js';
 import { decodeText, isLumoraFile } from './core/encoding.js';
 
 // ---------- state ----------
@@ -2464,7 +2465,8 @@ function renderReportItem(item, { extraFilters = [], tile = false } = {}) {
       el('h3', {}, item.title || 'Untitled'),
       missing.length > 0 && el('p', { class: 'pill warn' }, `Column ${[...new Set(missing)].join(', ')} no longer exists.`),
       item.kind === 'text' ? el('p', { class: 'dash-text' }, item.note ?? '') : content,
-      item.kind !== 'text' && item.note && el('p', { class: 'muted small' }, item.note));
+      item.kind !== 'text' && item.note && el('p', { class: 'muted small' }, item.note),
+      item.comments?.length > 0 && el('p', { class: 'muted small' }, `💬 ${plural(item.comments.length, 'comment')} · latest from ${item.comments.at(-1).who || 'someone'}: “${item.comments.at(-1).text.slice(0, 80)}”`));
   }
   const autosize = (ta) => {
     ta.style.height = 'auto';
@@ -2493,7 +2495,35 @@ function renderReportItem(item, { extraFilters = [], tile = false } = {}) {
     filters.length > 0 && el('p', { class: 'muted small' }, `Filtered: ${filters.map((f) => `${c[f.column].name} ${f.op}${f.value != null && f.value !== '' ? ` ${f.value}` : ''}`).join(' and ')}`),
     missing.length > 0 && el('p', { class: 'pill warn' }, `Column ${[...new Set(missing)].join(', ')} no longer exists, so this item can't be shown.`),
     content,
-    note);
+    note,
+    commentsBlock(item));
+}
+
+/** A short comment thread on a report item: for feedback from a manager or client. */
+function commentsBlock(item) {
+  const list = item.comments ?? [];
+  const open = item.commentsOpen ?? list.length > 0;
+  const toggle = el('button', { class: 'link-btn small', type: 'button', 'aria-expanded': String(open), onclick: () => { item.commentsOpen = !open; render(); } },
+    `💬 ${list.length ? plural(list.length, 'comment') : 'Add a comment'}`);
+  if (!open) return el('div', { class: 'comments' }, toggle);
+  const who = el('input', { type: 'text', class: 'narrow-wide', placeholder: 'Your name', value: store.get('commentName', ''), 'aria-label': 'Your name' });
+  const text = el('input', { type: 'text', class: 'comment-input', placeholder: 'Write a comment…', 'aria-label': 'Comment' });
+  return el('div', { class: 'comments' },
+    toggle,
+    list.length > 0 && el('ul', { class: 'comment-list' }, list.map((cm, k) => el('li', {},
+      el('strong', {}, cm.who || 'Someone'), el('span', { class: 'muted small' }, ` · ${timeAgo(cm.at)}`),
+      el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Delete comment', onclick: () => { item.comments = list.filter((_, j) => j !== k); render(); scheduleSave(); } }, '✕'),
+      el('p', {}, cm.text)))),
+    el('form', {
+      class: 'form-row', onsubmit: (e) => {
+        e.preventDefault();
+        if (!text.value.trim()) return;
+        store.set('commentName', who.value.trim());
+        item.comments = [...list, { who: who.value.trim(), text: text.value.trim().slice(0, 2000), at: new Date().toISOString() }];
+        render();
+        scheduleSave();
+      },
+    }, who, text, el('button', { class: 'btn small', type: 'submit' }, 'Post')));
 }
 
 /** Columns good for one-click dashboard filters: yes/no or categories with up to 12 values. */
@@ -2534,8 +2564,56 @@ function renderDashboard() {
     el('div', { class: 'report-actions dash-actions' },
       el('button', { class: 'btn small', type: 'button', onclick: () => document.querySelector('.dashboard')?.requestFullscreen?.() }, '⛶ Present full screen'),
       el('button', { class: 'btn small', type: 'button', title: 'Full screen, refreshing by itself: for a shop or office screen', onclick: startTvMode }, '📺 TV mode'),
-      el('button', { class: 'btn small', type: 'button', onclick: () => downloadDashboard() }, '⇩ Save as a web page')),
+      el('button', { class: 'btn small', type: 'button', onclick: () => downloadDashboard() }, '⇩ Save as a web page'),
+      el('button', { class: 'btn small primary', type: 'button', onclick: shareDashboardLink }, '🔗 Share as a link')),
     board);
+}
+
+/** The whole project in a link: whoever opens it gets their own copy of the dashboard. */
+async function shareDashboardLink() {
+  const code = await encodeShare(currentProject());
+  if (code.length > MAX_LINK_CHARS) {
+    toast('This data is too big to fit in a link. Use “Save project” and send the file instead.');
+    return;
+  }
+  const link = `${location.origin}${location.pathname}#view=${code}`;
+  const online = /^https?:$/.test(location.protocol) && !['localhost', '127.0.0.1'].includes(location.hostname);
+  openDialog('Share this dashboard',
+    el('p', {}, 'Anyone with this link sees this dashboard, with its data, charts, goals and comments. The data travels inside the link itself: nothing is uploaded. What they change stays on their device.'),
+    !online && el('p', { class: 'note warn' }, 'This copy of Lumora runs on your own computer, so the link only opens here. Put Lumora online (GitHub Pages) to share it with others.'),
+    el('div', { class: 'form-row' },
+      el('input', { type: 'text', class: 'share-link', readonly: true, value: link, 'aria-label': 'Dashboard link', onfocus: (e) => e.target.select() }),
+      el('button', {
+        class: 'btn primary small', type: 'button',
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(link);
+            toast('✓ Link copied.', 'info');
+          } catch {
+            toast('Couldn’t copy automatically. Select the link and copy it by hand.');
+          }
+        },
+      }, 'Copy link')),
+    el('p', { class: 'muted small' }, `${link.length.toLocaleString('en-US')} characters.${link.length > LONG_LINK_CHARS ? ' That is long: some email and chat apps cut long links. If it doesn’t open, send the project file instead (⇩ Save project).' : ''}`),
+    el('p', { class: 'muted small' }, 'Only share data you are happy for the recipients to see.'));
+}
+
+async function openSharedDashboardFromHash() {
+  if (!location.hash.startsWith('#view=')) return false;
+  try {
+    const json = await decodeShare(location.hash.slice('#view='.length));
+    history.replaceState(null, '', location.pathname + location.search);
+    openProject(json, { imported: true });
+    state.reportMode = 'dashboard';
+    state.tab = 'report';
+    render();
+    toast('Shared dashboard opened. This is your own copy: changes stay on your device.', 'info');
+  } catch (err) {
+    history.replaceState(null, '', location.pathname + location.search);
+    toast(err.message);
+    render();
+  }
+  return true;
 }
 
 // TV mode: the dashboard full screen, refreshing itself from the web link every few minutes.
@@ -2750,56 +2828,56 @@ function restoreFocus(key) {
 // After each change, the settings that matter (filters, charts, summaries, report, cleaning
 // steps) are remembered, so Ctrl+Z / Ctrl+Shift+Z step back and forth through all of them.
 
-const history = { past: [], future: [], last: null, restoring: false };
+const undoHistory = { past: [], future: [], last: null, restoring: false };
 const HISTORY_LIMIT = 100;
 
 function snapshot() {
-  if (history.restoring || !state.dataset || state.page) return;
+  if (undoHistory.restoring || !state.dataset || state.page) return;
   const view = viewByNames();
   delete view.tab;
   const key = JSON.stringify([view, state.report, state.goals]);
-  const last = history.last;
+  const last = undoHistory.last;
   if (last && last.original === state.original && last.steps === state.steps && last.key === key) return;
   if (last && last.original === state.original) {
-    history.past.push(last);
-    if (history.past.length > HISTORY_LIMIT) history.past.shift();
-    history.future = [];
+    undoHistory.past.push(last);
+    if (undoHistory.past.length > HISTORY_LIMIT) undoHistory.past.shift();
+    undoHistory.future = [];
   } else {
-    history.past = [];
-    history.future = [];
+    undoHistory.past = [];
+    undoHistory.future = [];
   }
-  history.last = { key, view, report: structuredClone(state.report), goals: structuredClone(state.goals), steps: state.steps, original: state.original };
+  undoHistory.last = { key, view, report: structuredClone(state.report), goals: structuredClone(state.goals), steps: state.steps, original: state.original };
 }
 
 function restoreSnapshot(snap) {
-  history.restoring = true;
+  undoHistory.restoring = true;
   try {
     if (snap.steps !== state.steps && !setSteps(snap.steps)) return false;
     restoreView({ ...snap.view, tab: state.tab });
     state.report = structuredClone(snap.report);
     state.goals = structuredClone(snap.goals);
-    history.last = snap;
+    undoHistory.last = snap;
     update();
     return true;
   } finally {
-    history.restoring = false;
+    undoHistory.restoring = false;
   }
 }
 
 function undoAny() {
-  if (!history.past.length) return toast('Nothing to undo.', 'info');
-  const current = history.last;
-  if (restoreSnapshot(history.past.pop())) {
-    history.future.push(current);
+  if (!undoHistory.past.length) return toast('Nothing to undo.', 'info');
+  const current = undoHistory.last;
+  if (restoreSnapshot(undoHistory.past.pop())) {
+    undoHistory.future.push(current);
     toast('↶ Undone', 'info');
   }
 }
 
 function redoAny() {
-  if (!history.future.length) return toast('Nothing to redo.', 'info');
-  const current = history.last;
-  if (restoreSnapshot(history.future.pop())) {
-    history.past.push(current);
+  if (!undoHistory.future.length) return toast('Nothing to redo.', 'info');
+  const current = undoHistory.last;
+  if (restoreSnapshot(undoHistory.future.pop())) {
+    undoHistory.past.push(current);
     toast('↷ Redone', 'info');
   }
 }
@@ -2823,8 +2901,8 @@ function render() {
   const undoBtn = document.getElementById('undo-btn');
   const redoBtn = document.getElementById('redo-btn');
   undoBtn.hidden = redoBtn.hidden = !loaded;
-  undoBtn.disabled = !history.past.length;
-  redoBtn.disabled = !history.future.length;
+  undoBtn.disabled = !undoHistory.past.length;
+  redoBtn.disabled = !undoHistory.future.length;
 }
 
 // ---------- form maker ----------
@@ -2871,7 +2949,9 @@ function openSharedFormFromHash() {
   window.scrollTo(0, 0);
   return true;
 }
-window.addEventListener('hashchange', openSharedFormFromHash);
+window.addEventListener('hashchange', () => {
+  if (!openSharedFormFromHash()) openSharedDashboardFromHash();
+});
 
 document.getElementById('open-btn').addEventListener('click', () => $fileInput.click());
 document.getElementById('save-btn').addEventListener('click', saveProjectFile);
@@ -3029,6 +3109,7 @@ function paletteCommands() {
     add('Action', '✨', 'Build a report from a template', openTemplates, 'monthly sales survey expenses customers dashboard');
     add('Action', '🎯', 'Add a goal', () => goalDialog(), 'target kpi alert');
     add('Action', '⇄', 'Compare with another version of this file…', compareWithFile, 'diff changes new removed');
+    if (state.report.length) add('Action', '🔗', 'Share the dashboard as a link', shareDashboardLink, 'send link url');
     if (state.report.length) add('Action', '▦', 'Open the dashboard', () => { state.reportMode = 'dashboard'; goTab('report'); }, 'tiles present');
     ANALYSIS_TOOLS.forEach((t) => add('Analysis', t.icon, t.question, () => openAnalysis(t.id), `analyse ${t.blurb}`));
     if (healthReady()) {
@@ -3234,6 +3315,8 @@ const params = new URLSearchParams(location.search);
 const reopen = store.get('openProject', null);
 if (openSharedFormFromHash()) {
   // Someone opened a shared form: show only the form, not the owner's last project.
+} else if (location.hash.startsWith('#view=')) {
+  openSharedDashboardFromHash();
 } else if (params.get('form') === 'new') openFormMaker();
 else if (params.get('sample')) loadSample(params.get('sample'));
 else if (reopen) {

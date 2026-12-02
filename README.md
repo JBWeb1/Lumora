@@ -46,7 +46,8 @@ Drop in a spreadsheet and Lumora tells you what is inside in plain English. It f
   - *Did a change work?* A/B tests for rates and amounts, with the sample size you'd need.
   - *How much data do I need?* A sample-size calculator for planning a test.
   Unusual days name public holidays (South Africa, US, UK, Australia, Canada).
-- **Form maker: collect your own data.** Design a form with short or long answers, numbers (with limits), dates, ratings, yes/no, and one or several choices, or start from a template (customer feedback, event sign-up, stock count, expense log, daily check-in). Fill it in on this device for fast data entry, or share a link: the whole form travels inside the link, so there's no account or server. Each person gets a short answer code (and an email button if you add your address) to send back; paste the codes under *Responses → Import answers*. Duplicates are skipped and every answer is re-checked. The Responses page summarises each question, and **Analyse in Lumora** turns the answers into a typed dataset, with a yes/no column for each checkbox option.
+- **Share and discuss.** Share a dashboard as a link (the project is compressed into the link; nothing is uploaded), and comment on report and dashboard items.
+- **Form maker: collect your own data.** Design a form with short or long answers, numbers (with limits), dates, ratings, yes/no, and one or several choices, or start from a template (customer feedback, event sign-up, stock count, expense log, daily check-in). Fill it in on this device for fast data entry, or share a link: the whole form travels inside the link, so there's no account or server. Each person gets a short answer code (and an email button if you add your address) to send back; paste the codes under *Responses → Import answers*. Duplicates are skipped and every answer is re-checked. The Responses page summarises each question, and **Analyse in Lumora** turns the answers into a typed dataset, with a yes/no column for each checkbox option. Forms can also have photo questions, questions that only appear after a certain answer, a closing date and a printable QR code. Connect a Google Sheet (a short Apps Script you paste into your own sheet, with a private key that never leaves your copy of the form) and answers arrive there by themselves; **Get answers from Google Sheet** pulls them in.
 - **Data health check.** A score out of 100 on the Overview, and a list of problems in the Clean tab: duplicate rows, spelling variants ("NY", "ny", " NY "), numbers or dates stored as text, values that can't be read as numbers, and empty or constant columns. Each has a one-click fix, and **Fix all safe problems** applies every fix that doesn't remove information.
 - **Cleaning recipes.** Lumora remembers your cleaning steps. When you open another file with the same columns (next month's export, say), it offers to clean it the same way in one click, matching column types first so a messier file gets the same treatment. Save a recipe as a file to share it or apply it later.
 - **Search everything (Ctrl+K / ⌘K).** Type a few letters to jump to a tab, open a column's details, chart or sort by a column, export, undo or start a lesson.
@@ -104,6 +105,7 @@ src/app.js                UI: home, overview, table, chart, summarize, drivers, 
 src/worker.js             background file loader (Web Worker)
 src/version.js            app version and user-facing changelog
 sw.js, manifest.webmanifest  offline cache, self-updating, installable app
+src/vendor/qrcode.js      QR codes (qrcode-generator by Kazuhiko Arase, MIT)
 src/ui/                   DOM helpers, SVG charts, chart export, update handling, storage, form maker screens, Android bridge
 apps/                     Android APK and desktop installers (see apps/README.md)
 src/core/                 Pure, tested logic (no DOM):
@@ -128,6 +130,7 @@ src/core/                 Pure, tested logic (no DOM):
   versions.js               compare two versions of a file
   holidays.js               public holidays (Easter and observed days included)
   templates.js              one-click report templates
+  sharelink.js              dashboards shared as compressed links
   route.js                  sends deeper questions to the right analysis
   links.js                  web links (Google Sheets, GitHub) to direct CSV
   challenges.js             practice challenges with answers computed from the data

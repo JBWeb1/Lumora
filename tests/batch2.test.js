@@ -117,3 +117,18 @@ test('unusual days name public holidays', async () => {
   assert.equal(r.flagged[0].holiday, 'Christmas Day');
   assert.match(r.answer, /The most unusual is Dec 25, 2024 \(Christmas Day\).*(It was a public holiday|of them was a public holiday)\./);
 });
+
+test('dashboard share links round-trip a project, compressed', async () => {
+  const { encodeShare, decodeShare } = await import('../src/core/sharelink.js');
+  const { serializeProject, deserializeProject } = await import('../src/core/project.js');
+  const coffee = ds(sampleCSV('coffee'));
+  const project = serializeProject({ id: 'p1', original: coffee, steps: [{ op: 'removeDuplicates' }], view: { tab: 'report' }, report: [{ id: 'r1', kind: 'text', title: 'Hi', note: 'é 日本', comments: [{ who: 'Ann', text: 'Nice', at: '2026-12-02' }] }], appVersion: 'test' });
+  const code = await encodeShare(project);
+  assert.match(code, /^v1\.[A-Za-z0-9_-]+$/);
+  assert.ok(code.length < JSON.stringify(project).length / 2, `compressed: ${code.length} vs ${JSON.stringify(project).length}`);
+  const back = deserializeProject(await decodeShare(code));
+  assert.equal(back.original.rowCount, coffee.rowCount);
+  assert.equal(back.report[0].comments[0].text, 'Nice');
+  await assert.rejects(decodeShare('v1.###'), /damaged/);
+  await assert.rejects(decodeShare('zz'), /unknown version/);
+});

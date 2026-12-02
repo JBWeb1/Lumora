@@ -146,3 +146,50 @@ test('every template builds a valid form', () => {
     assert.ok(form.fields.some((q) => q.required), t.id);
   }
 });
+
+test('questions can depend on an earlier answer', async () => {
+  const { isShown } = await import('../src/core/forms.js');
+  const recommend = newField('yesno', 'Would you recommend us?');
+  const why = { ...newField('paragraph', 'Why not?'), required: true, showIf: { field: recommend.id, equals: 'no' } };
+  const form = newForm('x', [recommend, why]);
+  assert.equal(isShown(why, { [recommend.id]: 'yes' }), false);
+  assert.equal(checkResponse(form, { [recommend.id]: 'yes' }).ok, true, 'a hidden required question is skipped');
+  const no = checkResponse(form, { [recommend.id]: 'no' });
+  assert.equal(no.ok, false, 'shown and required now');
+  assert.ok(no.errors[why.id]);
+  // Conditions must point at an earlier question.
+  const bad = sanitizeForm({ fields: [{ ...why, showIf: { field: 'q-later', equals: 'x' } }, recommend] });
+  assert.equal(bad.fields[0].showIf, undefined);
+  assert.deepEqual(sanitizeForm(JSON.parse(JSON.stringify(form))).fields[1].showIf, why.showIf);
+});
+
+test('photos, closing dates and the Google Sheet connection', async () => {
+  const { isClosed, sheetScript, sheetPayload, readSheetResponses, newSheetKey, isSheetUrl } = await import('../src/core/forms.js');
+  const photo = newField('photo', 'Receipt');
+  assert.deepEqual(normalizeAnswer(photo, 'data:image/jpeg;base64,AAAA'), { value: 'data:image/jpeg;base64,AAAA' });
+  assert.ok(normalizeAnswer(photo, 'javascript:alert(1)').error);
+  assert.ok(normalizeAnswer(photo, `data:image/png;base64,${'A'.repeat(500000)}`).error);
+  const form = newForm('Receipts', [photo, newField('number', 'Amount')]);
+  form.closes = '2026-01-31';
+  assert.equal(isClosed(form, '2026-01-31'), false);
+  assert.equal(isClosed(form, '2026-02-01'), true);
+  form.sheetUrl = 'https://script.google.com/macros/s/AKfy_abc-123/exec';
+  form.sheetKey = newSheetKey();
+  assert.ok(isSheetUrl(form.sheetUrl) && !isSheetUrl('https://evil.example/exec'));
+  // The link carries the sheet address but never the key.
+  const shared = decodeForm(shareLink(form, 'https://x.org/').split('#form=')[1]);
+  assert.equal(shared.sheetUrl, form.sheetUrl);
+  assert.equal(shared.sheetKey, undefined);
+  assert.equal(sanitizeForm({ ...JSON.parse(JSON.stringify(form)) }).sheetKey, form.sheetKey, 'kept on the owner’s saved form');
+  const script = sheetScript(form);
+  assert.ok(script.includes(`const KEY = "${form.sheetKey}"`) && script.includes('function doPost') && script.includes('function doGet'));
+  assert.equal(new Function(`${script}; return typeof doPost === 'function' && typeof doGet === 'function';`)(), true, 'valid JavaScript');
+  // Reading answers back from the sheet re-checks them.
+  const r = newResponse(checkResponse(form, { [form.fields[1].id]: '12.5' }).values);
+  const back = readSheetResponses(form, { responses: [sheetPayload(form, r), '{"broken', sheetPayload({ id: 'other' }, r)] });
+  assert.equal(back.length, 1);
+  assert.equal(back[0].values[form.fields[1].id], 12.5);
+  assert.throws(() => readSheetResponses(form, { error: 'Wrong key' }), /copy the script/);
+  const ds = responsesToDataset(form, [{ ...r, values: { ...r.values, [photo.id]: 'data:image/jpeg;base64,AAAA' } }]);
+  assert.equal(ds.columns.find((c) => c.name === 'Receipt').values[0], 'photo attached');
+});

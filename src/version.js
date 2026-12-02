@@ -1,10 +1,21 @@
 // The app version. Bump it (together with package.json, sw.js and the changelog)
 // for every release: that change is what tells installed copies to update.
 // `npm test` fails if the four ever disagree.
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 
 /** User-facing release notes, newest first. Shown in "What's new". */
 export const CHANGELOG = [
+  {
+    version: '1.4.0',
+    date: '2026-12-02',
+    items: [
+      'Share a dashboard as a link: data, charts, goals and comments travel inside the link, so nothing is uploaded. Whoever opens it gets their own copy.',
+      'Comments on report and dashboard items, for feedback from a manager or client.',
+      'Forms: answers can go straight into a Google Sheet you own (no answer codes to paste), with a one-click “Get answers” button. Photos go to your Google Drive.',
+      'Forms: QR codes to print on posters and table cards, photo questions, questions that only appear after a certain answer, and a closing date.',
+      'Fix: opening a shared link, and leaving a shared form, didn’t work since 1.1.',
+    ],
+  },
   {
     version: '1.3.0',
     date: '2026-12-01',

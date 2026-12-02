@@ -795,3 +795,22 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .chart .map-area.l4 { fill: color-mix(in srgb, var(--accent) 78%, var(--surface-2)); }
 .chart .map-area.l5 { fill: var(--accent); }
 .chart path.map-area:hover { stroke: var(--text); stroke-width: 1.2; }
+
+/* ---------- batch 4: forms & sharing (v1.4) ---------- */
+.show-if { border-top: 1px dashed var(--border); padding-top: 8px; }
+.photo-input { display: flex; flex-direction: column; gap: 8px; }
+.photo-preview img, .photo-thumb { max-width: 220px; max-height: 160px; border-radius: 8px; border: 1px solid var(--border); object-fit: cover; }
+.photo-thumb { max-width: 64px; max-height: 48px; }
+.qr-card { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.qr-card h3 { margin-top: 0; }
+svg.qr { width: 160px; height: 160px; border-radius: 8px; flex: none; }
+.thanks.backup { opacity: .85; }
+.fill-field[hidden] { display: none; }
+.comments { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.comment-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.comment-list li { background: var(--surface-2); border-radius: 8px; padding: 6px 10px; }
+.comment-list li p { margin: 2px 0 0; }
+.comment-list .icon-btn { float: right; width: 22px; height: 22px; }
+.comment-input { flex: 1 1 220px; min-width: 0; }
+@media print { .comments form, .comments .link-btn { display: none; } }
+.photo-row { display: flex; gap: 6px; flex-wrap: wrap; }

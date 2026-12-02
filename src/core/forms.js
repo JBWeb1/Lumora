@@ -21,7 +21,31 @@ export const FIELD_TYPES = {
   rating: { label: 'Rating', icon: '★', column: 'number' },
   date: { label: 'Date', icon: '◷', column: 'date' },
   email: { label: 'Email', icon: '@', column: 'text' },
+  photo: { label: 'Photo', icon: '📷', column: 'text' },
 };
+
+const PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const DRIVE_RE = /^https:\/\/drive\.google\.com\/[\w/?=&.-]+$/;
+const SHEET_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+export const MAX_PHOTO_CHARS = 400_000;
+export const isSheetUrl = (s) => SHEET_URL_RE.test(String(s ?? '').trim());
+
+/** Is a question shown, given the answers so far? (Questions can depend on an earlier answer.) */
+export function isShown(field, inputs) {
+  const cond = field.showIf;
+  if (!cond?.field) return true;
+  const ref = inputs[cond.field];
+  const want = String(cond.equals);
+  if (Array.isArray(ref)) return ref.map(String).includes(want);
+  if (ref === true || ref === 'yes') return want === 'yes';
+  if (ref === false || ref === 'no') return want === 'no';
+  return ref != null && String(ref) === want;
+}
+
+/** Has the form's closing date passed? (`closes` is the last day answers are accepted.) */
+export function isClosed(form, today = new Date().toISOString().slice(0, 10)) {
+  return Boolean(form.closes) && today > form.closes;
+}
 
 const LIMITS = { fields: 100, options: 50, text: 2000, label: 300 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -140,6 +164,11 @@ export function normalizeAnswer(field, input) {
       const s = String(input);
       return field.options.includes(s) ? { value: s } : { error: 'Pick one of the options.' };
     }
+    case 'photo': {
+      const s = String(input);
+      if (s.length > MAX_PHOTO_CHARS) return { error: 'That photo is too large. Try a smaller one.' };
+      return PHOTO_RE.test(s) || DRIVE_RE.test(s) ? { value: s } : { error: 'Add a photo (JPEG or PNG).' };
+    }
     case 'checkboxes': {
       const picked = [].concat(input).map(String).filter((s) => field.options.includes(s));
       if (!picked.length) return field.required ? { error: 'Pick at least one.' } : { value: null };
@@ -155,6 +184,11 @@ export function checkResponse(form, inputs) {
   const values = {};
   const errors = {};
   for (const field of form.fields) {
+    // A question hidden by an earlier answer is skipped, even if it is required.
+    if (!isShown(field, inputs)) {
+      values[field.id] = null;
+      continue;
+    }
     const r = normalizeAnswer(field, inputs[field.id]);
     if (r.error) errors[field.id] = r.error;
     else values[field.id] = r.value;
@@ -189,6 +223,8 @@ export function responsesToDataset(form, responses) {
       if (field.options.length <= MAX_OPTION_COLUMNS) {
         for (const opt of field.options) specs.push({ name: `${field.label}: ${opt}`, type: 'boolean', get: (r) => (get(r) == null ? '' : get(r).includes(opt) ? 'yes' : 'no') });
       }
+    } else if (field.type === 'photo') {
+      specs.push({ name: field.label, type: 'text', get: (r) => (get(r) == null ? '' : DRIVE_RE.test(get(r)) ? get(r) : 'photo attached') });
     } else if (field.type === 'yesno') {
       specs.push({ name: field.label, type, get: (r) => (get(r) == null ? '' : get(r) ? 'yes' : 'no') });
     } else {
@@ -229,6 +265,7 @@ export function summarizeField(field, responses) {
     out.counts = keys.map((k) => ({ label: k === true ? 'Yes' : k === false ? 'No' : String(k), count: counts.get(k) }));
   }
   if (['text', 'paragraph', 'email', 'date'].includes(field.type)) out.latest = answers.slice(-3).reverse().map(String);
+  if (field.type === 'photo') out.photos = answers.slice(-4).reverse();
   return out;
 }
 
@@ -265,7 +302,12 @@ export function sanitizeForm(raw) {
       if (Number.isFinite(Number(q.min)) && q.min !== '' && q.min != null) field.min = Number(q.min);
       if (Number.isFinite(Number(q.max)) && q.max !== '' && q.max != null) field.max = Number(q.max);
     }
+    if (q.showIf && typeof q.showIf === 'object' && q.showIf.field) field.showIf = { field: clip(q.showIf.field, 40), equals: clip(q.showIf.equals, LIMITS.label) };
     return field;
+  });
+  // A condition may only point at an earlier question.
+  fields.forEach((q, k) => {
+    if (q.showIf && !fields.slice(0, k).some((p) => p.id === q.showIf.field)) delete q.showIf;
   });
   const ids = new Set();
   for (const q of fields) {
@@ -273,13 +315,19 @@ export function sanitizeForm(raw) {
     ids.add(q.id);
   }
   const replyTo = EMAIL_RE.test(String(raw.replyTo ?? '').trim()) ? clip(String(raw.replyTo).trim(), 200) : '';
-  return { kind: FORM_KIND, version: 1, id: clip(raw.id, 40) || newId('f'), title: clip(raw.title, LIMITS.label) || 'Untitled form', description: clip(raw.description, LIMITS.text), replyTo, fields, created: clip(raw.created, 40), updated: clip(raw.updated, 40) };
+  const closes = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.closes ?? '')) ? raw.closes : '';
+  const sheetUrl = isSheetUrl(raw.sheetUrl) ? String(raw.sheetUrl).trim() : '';
+  const out = { kind: FORM_KIND, version: 1, id: clip(raw.id, 40) || newId('f'), title: clip(raw.title, LIMITS.label) || 'Untitled form', description: clip(raw.description, LIMITS.text), replyTo, closes, sheetUrl, fields, created: clip(raw.created, 40), updated: clip(raw.updated, 40) };
+  // The sheet key is the owner's secret: kept on a saved form, never accepted from a link.
+  if (typeof raw.sheetKey === 'string' && /^[\w-]{16,64}$/.test(raw.sheetKey)) out.sheetKey = raw.sheetKey;
+  return out;
 }
 
 /** The part of the link after #form= */
 export function encodeForm(form) {
-  const { id, title, description, replyTo, fields } = form;
-  return toBase64Url(JSON.stringify({ id, title, description, replyTo, fields }));
+  // Everything a respondent needs, and nothing more: the sheet key stays with the owner.
+  const { id, title, description, replyTo, closes, sheetUrl, fields } = form;
+  return toBase64Url(JSON.stringify({ id, title, description, replyTo, closes, sheetUrl, fields }));
 }
 
 export function decodeForm(code) {
@@ -289,6 +337,7 @@ export function decodeForm(code) {
   } catch {
     throw new Error('This form link is incomplete or damaged. Ask for the link again.');
   }
+  delete json.sheetKey;
   return sanitizeForm(json);
 }
 
@@ -354,4 +403,77 @@ export function readResponses(form, text) {
 
 export function responsesFile(form, responses) {
   return { kind: RESPONSES_KIND, version: 1, formId: form.id, formTitle: form.title, responses };
+}
+
+// ---------- answers straight into a Google Sheet ----------
+
+/** The payload a respondent's browser sends to the form owner's Google Sheet script. */
+export function sheetPayload(form, response) {
+  return JSON.stringify({ f: form.id, i: response.id, t: response.submitted, v: response.values });
+}
+
+export const newSheetKey = () => Array.from({ length: 3 }, () => Math.random().toString(36).slice(2, 10)).join('');
+
+/**
+ * Google Apps Script the owner pastes into their sheet (Extensions → Apps Script). Anyone with
+ * the form can add a row; only someone with the key (the owner's Lumora) can read answers back.
+ * Photos are saved to the owner's Google Drive and linked, because sheet cells are too small.
+ */
+export function sheetScript(form) {
+  const fields = form.fields.map((q) => ({ id: q.id, label: q.label }));
+  return `// Lumora form "${form.title.replace(/[\r\n]/g, ' ').replace(/\*\//g, '* /')}" → this Google Sheet.
+// 1. Paste this into Extensions → Apps Script (replace what's there) and click Save.
+// 2. Deploy → New deployment → type "Web app" → Execute as: Me → Who has access: Anyone → Deploy.
+// 3. Copy the Web app URL into Lumora (form → Share → Google Sheet).
+// If you change the questions, copy this script again from Lumora and redeploy.
+const KEY = ${JSON.stringify(form.sheetKey)};
+const FORM_ID = ${JSON.stringify(form.id)};
+const FIELDS = ${JSON.stringify(fields)};
+
+function sheet_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  if (sheet.getLastRow() === 0) sheet.appendRow(['Submitted', 'Response id'].concat(FIELDS.map(function (f) { return f.label; }), ['Lumora data (do not edit)']));
+  return sheet;
+}
+
+function photo_(value, id) {
+  if (typeof value !== 'string' || value.indexOf('data:image/') !== 0) return value;
+  const parts = value.split(',');
+  const type = parts[0].slice(5).split(';')[0];
+  const folders = DriveApp.getFoldersByName('Lumora form photos');
+  const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder('Lumora form photos');
+  return folder.createFile(Utilities.newBlob(Utilities.base64Decode(parts[1]), type, id + '.' + type.split('/')[1])).getUrl();
+}
+
+function doPost(e) {
+  const r = JSON.parse(e.postData.contents);
+  if (r.f !== FORM_ID) return ContentService.createTextOutput('wrong form');
+  Object.keys(r.v || {}).forEach(function (k) { r.v[k] = photo_(r.v[k], r.i + '-' + k); });
+  const show = function (v) { return v === null || v === undefined ? '' : Array.isArray(v) ? v.join('; ') : v === true ? 'Yes' : v === false ? 'No' : v; };
+  sheet_().appendRow([r.t, r.i].concat(FIELDS.map(function (f) { return show(r.v[f.id]); }), [JSON.stringify(r)]));
+  return ContentService.createTextOutput('ok');
+}
+
+function doGet(e) {
+  if (!e.parameter || e.parameter.key !== KEY) return ContentService.createTextOutput(JSON.stringify({ error: 'Wrong key' })).setMimeType(ContentService.MimeType.JSON);
+  const rows = sheet_().getDataRange().getValues();
+  const col = rows[0].length - 1;
+  const responses = rows.slice(1).map(function (row) { return row[col]; }).filter(String);
+  return ContentService.createTextOutput(JSON.stringify({ responses: responses })).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+}
+
+/** Turn what the sheet script's doGet returns into checked responses for this form. */
+export function readSheetResponses(form, json) {
+  if (json?.error) throw new Error(json.error === 'Wrong key' ? 'The sheet refused the request: copy the script from Lumora again (it holds this form’s key) and redeploy.' : json.error);
+  const items = (json?.responses ?? []).map((s) => {
+    try {
+      const r = JSON.parse(s);
+      return { id: r.i, submitted: r.t, values: r.v, f: r.f };
+    } catch {
+      return null;
+    }
+  }).filter((r) => r && r.f === form.id);
+  return readResponses(form, JSON.stringify(responsesFile(form, items))).forForm;
 }

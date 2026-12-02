@@ -12,3 +12,10 @@ test('browser modules parse', () => {
     assert.doesNotThrow(() => execFileSync(process.execPath, ['--input-type=module', '--check'], { input: src, stdio: ['pipe', 'ignore', 'pipe'] }), file);
   }
 });
+
+test('app code never hides browser globals it relies on', () => {
+  const src = readFileSync('src/app.js', 'utf8');
+  for (const name of ['history', 'location', 'navigator', 'document', 'window', 'fetch', 'alert']) {
+    assert.ok(!new RegExp(`^(?:const|let|var|function)\\s+${name}\\b`, 'm').test(src), `src/app.js declares a top-level "${name}", which hides the browser's own`);
+  }
+});
