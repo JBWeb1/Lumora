@@ -34,7 +34,7 @@ jobs:
       - name: Collect the site files
         run: |
           mkdir _site
-          cp -r index.html styles.css sw.js manifest.webmanifest assets src _site/
+          cp -r index.html privacy.html styles.css sw.js manifest.webmanifest assets src _site/
       # Until GitHub Pages is switched on (Settings → Pages → Source: GitHub Actions),
       # skip publishing with a note instead of failing every push.
       - id: pages

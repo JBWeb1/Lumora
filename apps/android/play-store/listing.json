@@ -1,0 +1,16 @@
+{
+  "title": "Lumora: Data Made Simple",
+  "shortDescription": "Open a spreadsheet and get plain-English answers, charts and reports. Offline.",
+  "category": "Productivity",
+  "tags": ["Spreadsheets", "Charts", "Business", "Education"],
+  "contactWebsite": "https://jbweb1.github.io/Lumora/",
+  "privacyPolicy": "https://jbweb1.github.io/Lumora/privacy.html",
+  "containsAds": false,
+  "inAppPurchases": false,
+  "targetAudience": "18 and over",
+  "dataSafety": {
+    "collectsData": false,
+    "sharesData": false,
+    "explanation": "Files are opened and analysed on the phone. Lumora has no account, no analytics and no server, so no personal or usage data leaves the device. If you share a form or dashboard link, the content travels inside the link you send; if you connect your own Google Sheet to a form, answers go to that sheet, which you own."
+  }
+}

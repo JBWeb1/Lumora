@@ -287,8 +287,16 @@ body.dragging .drop-overlay { display: grid; }
 @media (max-width: 640px) {
   .topbar { padding: 10px 16px; gap: 8px; flex-wrap: wrap; }
   .switch span:last-child { display: none; }
+  /* One row on phones: Learn mode and dark mode move into the Aa settings. */
+  .topbar { flex-wrap: nowrap; }
+  .topbar .switch { display: none; }
+  .topbar .top-actions { flex-wrap: nowrap; gap: 4px; }
+  .topbar:has(#save-btn:not([hidden])) .dataset-name { display: none; }
+  .topbar:has(#save-btn:not([hidden])) .brand > span:last-child { display: none; }
   .top-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
   .palette-btn { padding-inline: 0.55em; }
+  .save-label { display: none; }
+  .health-banner .grow { flex: 1 1 180px; min-width: 0; }
   main { padding: 16px 16px 60px; }
   .insights { grid-template-columns: 1fr; }
   .kpi.wide { grid-column: auto; }
@@ -827,3 +835,5 @@ svg.qr { width: 160px; height: 160px; border-radius: 8px; flex: none; }
 .dict-table tbody th { white-space: nowrap; font-weight: 600; }
 .dict-table td:nth-child(3) .input { max-width: 110px; }
 .lang-row { display: flex; gap: 8px; align-items: center; margin: 12px 0 4px; }
+
+@media (max-width: 380px) { .topbar #redo-btn { display: none; } }

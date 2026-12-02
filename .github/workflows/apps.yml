@@ -1,5 +1,5 @@
 # Builds the installable apps:
-#   - Android APK (apps/android, Capacitor)
+#   - Android APK, plus a Google Play bundle (.aab) once a signing key is set up (apps/android, Capacitor)
 #   - Windows installer (.exe), Mac disk image (.dmg), Linux AppImage and .deb (apps/desktop, Electron)
 #
 # Every run uploads them as downloadable "artifacts" on the run's page (Actions tab).
@@ -64,8 +64,10 @@ jobs:
             # Signed with your own key: phones can install each new version over the old one.
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/lumora.jks"
             export LUMORA_KEYSTORE="$RUNNER_TEMP/lumora.jks"
-            ./gradlew --no-daemon assembleRelease
+            ./gradlew --no-daemon assembleRelease bundleRelease
             cp app/build/outputs/apk/release/app-release.apk "../../out/Lumora-$VERSION-android.apk"
+            # The .aab bundle is what Google Play asks for (Play Console → Create release → Upload).
+            cp app/build/outputs/bundle/release/app-release.aab "../../out/Lumora-$VERSION-android.aab"
           else
             # No signing key configured: a debug-signed APK, installable for testing.
             ./gradlew --no-daemon assembleDebug
@@ -74,7 +76,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: lumora-android
-          path: apps/out/*.apk
+          path: |
+            apps/out/*.apk
+            apps/out/*.aab
           if-no-files-found: error
 
   desktop:

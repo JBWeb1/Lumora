@@ -1,10 +1,19 @@
 // The app version. Bump it (together with package.json, sw.js and the changelog)
 // for every release: that change is what tells installed copies to update.
 // `npm test` fails if the four ever disagree.
-export const VERSION = '1.6.0';
+export const VERSION = '1.7.0';
 
 /** User-facing release notes, newest first. Shown in "What's new". */
 export const CHANGELOG = [
+  {
+    version: '1.7.0',
+    date: '2026-12-02',
+    items: [
+      'Phones: the top bar fits on one line, so more of your data shows. Learn mode and dark mode are under Aa.',
+      'Phones: the data health message no longer squeezes into a narrow column.',
+      'Ready for Google Play: store listing, graphics, privacy policy, and a Play bundle (.aab) built with your signing key.',
+    ],
+  },
   {
     version: '1.6.0',
     date: '2026-12-02',

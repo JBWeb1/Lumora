@@ -18,7 +18,7 @@ export const KEYS = [
   // tabs
   'Overview', 'Analyses', 'Table', 'Chart', 'Summarize', 'Clean', 'Report', 'Learn',
   // toolbar
-  'Open file', '⇩ Save project', 'Search', 'Learn mode',
+  'Open file', 'Save project', 'Search', 'Learn mode',
   // home
   'Understand your data ', 'in seconds',
   'Lumora reads your spreadsheet, explains what is inside in plain English, and helps you build the right chart, even if you have never studied statistics.',
@@ -57,7 +57,7 @@ export const KEYS = [
 const T = {
   es: [
     'Resumen', 'Análisis', 'Tabla', 'Gráfico', 'Resumir', 'Limpiar', 'Informe', 'Aprender',
-    'Abrir archivo', '⇩ Guardar proyecto', 'Buscar', 'Modo aprendizaje',
+    'Abrir archivo', 'Guardar proyecto', 'Buscar', 'Modo aprendizaje',
     'Entiende tus datos ', 'en segundos',
     'Lumora lee tu hoja de cálculo, explica lo que contiene en lenguaje sencillo y te ayuda a crear el gráfico adecuado, aunque nunca hayas estudiado estadística.',
     'Suelta un archivo aquí o haz clic para elegirlo',
@@ -90,7 +90,7 @@ const T = {
   ],
   fr: [
     'Aperçu', 'Analyses', 'Tableau', 'Graphique', 'Résumer', 'Nettoyer', 'Rapport', 'Apprendre',
-    'Ouvrir un fichier', '⇩ Enregistrer le projet', 'Rechercher', 'Mode apprentissage',
+    'Ouvrir un fichier', 'Enregistrer le projet', 'Rechercher', 'Mode apprentissage',
     'Comprenez vos données ', 'en quelques secondes',
     'Lumora lit votre tableur, explique son contenu en langage simple et vous aide à créer le bon graphique, même sans connaissances en statistiques.',
     'Déposez un fichier ici ou cliquez pour choisir',
@@ -123,7 +123,7 @@ const T = {
   ],
   pt: [
     'Visão geral', 'Análises', 'Tabela', 'Gráfico', 'Resumir', 'Limpar', 'Relatório', 'Aprender',
-    'Abrir ficheiro', '⇩ Guardar projeto', 'Pesquisar', 'Modo aprender',
+    'Abrir ficheiro', 'Guardar projeto', 'Pesquisar', 'Modo aprender',
     'Entenda os seus dados ', 'em segundos',
     'O Lumora lê a sua folha de cálculo, explica o que contém em linguagem simples e ajuda a criar o gráfico certo, mesmo que nunca tenha estudado estatística.',
     'Largue um ficheiro aqui ou clique para escolher',
@@ -156,7 +156,7 @@ const T = {
   ],
   af: [
     'Oorsig', 'Ontledings', 'Tabel', 'Grafiek', 'Opsom', 'Skoonmaak', 'Verslag', 'Leer',
-    'Maak lêer oop', '⇩ Stoor projek', 'Soek', 'Leermodus',
+    'Maak lêer oop', 'Stoor projek', 'Soek', 'Leermodus',
     'Verstaan jou data ', 'in sekondes',
     'Lumora lees jou sigblad, verduidelik in gewone taal wat daarin is, en help jou om die regte grafiek te maak, al het jy nog nooit statistiek geleer nie.',
     'Los ’n lêer hier, of klik om te kies',
@@ -189,7 +189,7 @@ const T = {
   ],
   zu: [
     'Ukubuka konke', 'Ukuhlaziya', 'Ithebula', 'Ishadi', 'Fingqa', 'Hlanza', 'Umbiko', 'Funda',
-    'Vula ifayela', '⇩ Londoloza iphrojekthi', 'Sesha', 'Imodi yokufunda',
+    'Vula ifayela', 'Londoloza iphrojekthi', 'Sesha', 'Imodi yokufunda',
     'Qonda idatha yakho ', 'ngemizuzwana',
     'I-Lumora ifunda i-spreadsheet yakho, ichaze okuqukethwe ngolimi olulula, futhi ikusize wakhe ishadi elifanele, noma ungakaze ufunde izibalo.',
     'Faka ifayela lapha, noma uchofoze ukuze ukhethe',

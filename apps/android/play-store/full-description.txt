@@ -1,0 +1,34 @@
+Lumora helps anyone understand their data, no statistics degree needed.
+
+Open an Excel or CSV file (sales, survey answers, stock counts, school marks, expenses) and Lumora explains what is inside in plain English: what is normal, what stands out, and what is worth a closer look. Everything happens on your phone. Your files are never uploaded.
+
+ASK IN PLAIN ENGLISH
+Type or say a question like "which weekday is busiest?" or "why did revenue drop in May?" and get a one-sentence answer with the chart that backs it up.
+
+ANSWERS TO REAL QUESTIONS
+• Why did a number change, and which groups caused it?
+• How do two groups differ, and is the difference real?
+• What affects sales, and what if it gets warmer?
+• Were there unusual days (public holidays are marked)?
+• Is it growing, and when is it busiest?
+• Are we on budget? Did a change work? How much data do I need?
+
+CHARTS, MAPS AND DASHBOARDS
+Lumora picks the right chart for you: bar, line, scatter, calendar, box plot or a map of countries. Pin answers to a report, set goals with green and red lights, and present it full screen or share it as a link.
+
+CLEAN UP MESSY DATA
+A health score finds duplicates, typos and blanks, with one-click fixes. Every change can be undone, and the original file is never changed.
+
+COLLECT YOUR OWN DATA
+Make a form (survey, sign-up sheet, stock count), share it as a link or QR code, and analyse the answers. Answers can go straight into your own Google Sheet.
+
+LEARN AS YOU GO
+Turn on Learn mode for plain-English explanations everywhere, plus guided lessons with practice data.
+
+PRIVATE AND SAFE
+• Works offline
+• No account, no ads, no tracking
+• Lock a project with a password
+• Back up all your work into one file
+
+Available in English, Español, Français, Português, Afrikaans and isiZulu (menus and buttons).

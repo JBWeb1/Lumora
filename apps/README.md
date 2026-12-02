@@ -72,3 +72,42 @@ In the repository: **Settings → Secrets and variables → Actions → New repo
 `ANDROID_KEYSTORE_BASE64` (the base64 text), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
 (`lumora`) and `ANDROID_KEY_PASSWORD`. Keep `lumora.jks` safe and private: every future version
 must be signed with it. The same key is needed to publish on Google Play.
+
+Once the secrets are set, every build also makes **`Lumora-<version>-android.aab`**, the bundle
+Google Play asks for (in the `lumora-android` download on the run's page, and on the Releases page
+for version tags).
+
+## Publishing on Google Play
+
+Everything for the store listing is in [`android/play-store/`](android/play-store/):
+
+| File | Where it goes in Play Console |
+| --- | --- |
+| `listing.json` → `title`, `shortDescription` | Grow → Store presence → Main store listing |
+| `full-description.txt` | Main store listing → Full description |
+| `icon-512.png` | App icon (512×512) |
+| `feature-graphic.png` | Feature graphic (1024×500) |
+| `screenshots/*.png` | Phone screenshots (1080×1920; Play needs 2 to 8) |
+| `listing.json` → `privacyPolicy` | App content → Privacy policy (the page is `privacy.html`, published with the website) |
+| `listing.json` → `dataSafety` | App content → Data safety: answer **No** to collecting and to sharing data |
+
+Steps:
+
+1. Create a developer account at [play.google.com/console](https://play.google.com/console) (one-off fee).
+   New personal accounts must run a closed test with at least 12 testers for 14 days before
+   publishing to everyone; Play Console walks you through it.
+2. **Create app**: name *Lumora*, type *App*, *Free*.
+3. Fill in the store listing and App content from the table above. Content rating: answer the
+   questionnaire (no violence, no user-to-user chat, no ads) and Lumora rates *Everyone*.
+   Target audience: 18 and over keeps the Families policy out of scope.
+4. Turn on GitHub Pages (so the privacy policy link works), add the four signing secrets, push,
+   and download the `.aab` from the Apps run.
+5. **Testing → Closed testing → Create release**, upload the `.aab`, and keep **Play App Signing**
+   switched on (Google holds the final key; yours becomes the *upload key*).
+6. After the test period, **Production → Create release** with the same `.aab`, then send it for review.
+
+Each new version: bump the version (the Android `versionCode` follows it automatically), push a
+`v*` tag, and upload the new `.aab`.
+
+Remake the graphics after design changes with `npm start` and
+`node scripts/play-assets.mjs` (needs Playwright).
