@@ -45,6 +45,7 @@ import { decodeShare, encodeShare, LONG_LINK_CHARS, MAX_LINK_CHARS } from './cor
 import { decodeText, isLumoraFile } from './core/encoding.js';
 import { decryptJSON, encryptJSON, isLocked } from './core/crypto.js';
 import { cleanDictionary, describeEntry, dictionaryCsv, guessUnit } from './core/dictionary.js';
+import { LANGUAGES, pickLanguage, translator } from './core/i18n.js';
 import { backupSummary, buildBackup, isBackup, readBackup } from './core/backup.js';
 
 // ---------- state ----------
@@ -3207,10 +3208,64 @@ function openDisplaySettings() {
     el('div', { class: 'display-options' }, DISPLAY.map(([cls, label, help]) => el('label', { class: 'display-option' },
       el('input', { type: 'checkbox', checked: Boolean(on[cls]), onchange: (e) => { store.set('display', { ...store.get('display', {}), [cls]: e.target.checked }); applyDisplay(); } }),
       el('span', {}, el('strong', {}, label), el('span', { class: 'muted small' }, help))))),
+    el('label', { class: 'display-option' },
+      el('input', { type: 'checkbox', checked: isDark(), onchange: toggleTheme }),
+      el('span', {}, el('strong', {}, 'Dark mode'), el('span', { class: 'muted small' }, 'Light text on a dark background, easier on the eyes at night.'))),
+    el('label', { class: 'lang-row' }, el('strong', {}, 'Language'), ' ',
+      select(LANGUAGES.map((l) => ({ value: l.code, label: l.name })), LANG, setLanguage, { 'aria-label': 'Language' })),
+    LANG !== 'en' && el('p', { class: 'muted small' }, 'Menus and buttons are translated. Answers, explanations and lessons are still in English.'),
     el('p', { class: 'muted small' }, 'Keyboard: Tab moves between controls, arrow keys read the values in a focused chart, Ctrl+K searches everything, Ctrl+Z and Ctrl+Shift+Z undo and redo, and / jumps to the question box.'),
     el('div', { class: 'dialog-actions' }, el('button', { class: 'btn small', type: 'button', onclick: () => { $dialog.close(); if (state.dataset) goTab('overview'); setTimeout(() => startTour(true), 300); } }, 'Take the tour again')));
 }
 document.getElementById('a11y-btn').addEventListener('click', openDisplaySettings);
+
+// ---------- interface language ----------
+
+// Menus, buttons and headings are translated as they appear on screen; answers and lessons
+// stay in English. Data never is: tables, charts, column names and values are skipped.
+const LANG = (() => {
+  const saved = store.get('lang', null);
+  return LANGUAGES.some((l) => l.code === saved) ? saved : pickLanguage(navigator.languages ?? [navigator.language]);
+})();
+const tr = translator(LANG);
+const NO_TRANSLATE = 'svg, .data-table tbody, .column-card h3, .mini-bars, .sample-values, select, option, td, textarea, .understood, .tour-body, [data-no-translate], .fill-field label, .pivot';
+
+function translateTree(root) {
+  if (root.nodeType === Node.TEXT_NODE) {
+    const parent = root.parentElement;
+    if (parent && !parent.closest(NO_TRANSLATE)) {
+      const out = tr(root.nodeValue);
+      if (out !== root.nodeValue) root.nodeValue = out;
+    }
+    return;
+  }
+  if (root.nodeType !== Node.ELEMENT_NODE || root.closest(NO_TRANSLATE)) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) translateTree(n);
+  for (const elx of [root, ...root.querySelectorAll('[placeholder], [title], [aria-label]')]) {
+    for (const attr of ['placeholder', 'title', 'aria-label']) {
+      const v = elx.getAttribute?.(attr);
+      if (v) {
+        const out = tr(v);
+        if (out !== v) elx.setAttribute(attr, out);
+      }
+    }
+  }
+}
+
+if (LANG !== 'en') {
+  document.documentElement.lang = LANG;
+  translateTree(document.body);
+  new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) translateTree(n);
+  }).observe(document.body, { childList: true, subtree: true });
+}
+
+async function setLanguage(code) {
+  store.set('lang', code);
+  if (state.dataset) await saveNow();
+  location.reload();
+}
 
 // ---------- first-time tour ----------
 
@@ -3258,14 +3313,17 @@ const applyTheme = (t) => {
   else delete document.documentElement.dataset.theme;
 };
 applyTheme(store.get('theme', null));
-$theme.addEventListener('click', () => {
-  const dark = document.documentElement.dataset.theme
+function isDark() {
+  return document.documentElement.dataset.theme
     ? document.documentElement.dataset.theme === 'dark'
     : matchMedia('(prefers-color-scheme: dark)').matches;
-  const next = dark ? 'light' : 'dark';
+}
+function toggleTheme() {
+  const next = isDark() ? 'light' : 'dark';
   applyTheme(next);
   store.set('theme', next);
-});
+}
+$theme.addEventListener('click', toggleTheme);
 
 window.addEventListener('dragover', (e) => {
   e.preventDefault();
@@ -3322,6 +3380,7 @@ function paletteCommands() {
     add('Action', '⇩', 'Export rows to CSV', () => download(`${ds.name}${state.filters.length ? '-filtered' : ''}.csv`, datasetToCSV(ds, indices)), 'download csv');
     add('Action', '⇩', 'Export rows to Excel', () => exportExcel(`${ds.name}${state.filters.length ? ' filtered' : ''}`, [datasetSheet(ds, indices)]), 'download xlsx spreadsheet');
     add('Action', '⇩', 'Save project file', saveProjectFile, 'download lumora password lock protect');
+    add('Action', 'Aa', 'Display, language and accessibility', openDisplaySettings, 'dark mode theme language idioma taal ulimi langue text size contrast');
     add('Action', '📖', 'Data dictionary', dictionaryDialog, 'describe columns notes units meaning');
     if (state.steps.some(isPortable)) add('Action', '⇩', 'Save cleaning recipe', saveRecipeFile, 'download steps');
     add('Action', '↻', 'Apply a cleaning recipe…', pickRecipeFile, 'replay steps');

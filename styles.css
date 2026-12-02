@@ -754,7 +754,7 @@ html.high-contrast .card, html.high-contrast .btn { border-width: 2px; }
 html.high-contrast[data-theme='dark'] { --muted: #e2e8f0; --border: #cbd5e0; --accent: #67e8f9; }
 html.high-contrast[data-theme='dark'] body { color: #fff; }
 html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-@media (max-width: 640px) { #a11y-btn { display: none; } }
+@media (max-width: 640px) { #theme-btn { display: none; } }
 @media print { .tour, #undo-btn, #redo-btn { display: none !important; } }
 .chart-block, .summary-grid > *, .answer-grid > * { min-width: 0; }
 
@@ -826,3 +826,4 @@ svg.qr { width: 160px; height: 160px; border-radius: 8px; flex: none; }
 .dict-table th, .dict-table td { padding: 4px 6px; text-align: left; vertical-align: middle; }
 .dict-table tbody th { white-space: nowrap; font-weight: 600; }
 .dict-table td:nth-child(3) .input { max-width: 110px; }
+.lang-row { display: flex; gap: 8px; align-items: center; margin: 12px 0 4px; }

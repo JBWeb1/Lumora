@@ -1,10 +1,18 @@
 // The app version. Bump it (together with package.json, sw.js and the changelog)
 // for every release: that change is what tells installed copies to update.
 // `npm test` fails if the four ever disagree.
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 
 /** User-facing release notes, newest first. Shown in "What's new". */
 export const CHANGELOG = [
+  {
+    version: '1.6.0',
+    date: '2026-12-02',
+    items: [
+      'Languages: Español, Français, Português, Afrikaans and isiZulu. Lumora picks your browser’s language; change it under Aa (display settings). Menus, buttons and headings are translated; answers and lessons are still in English for now.',
+      'Phones: the Aa button (display, language, dark mode) now shows on small screens.',
+    ],
+  },
   {
     version: '1.5.0',
     date: '2026-12-02',
