@@ -1,0 +1,131 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{width:1920px;height:1080px;overflow:hidden;background:#061024;font-family:Inter,system-ui,sans-serif;color:#fff}
+#bg{position:absolute;inset:0;background:linear-gradient(135deg,#050d1e 0%,#0a1f3f 55%,#0b2f57 100%)}
+.blob{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55}
+#grid{position:absolute;inset:0;background-image:radial-gradient(rgba(120,190,255,.13) 1.5px,transparent 1.6px);background-size:44px 44px;mask-image:radial-gradient(ellipse at 70% 50%,#000 20%,transparent 75%)}
+.scene{position:absolute;inset:0;opacity:0}
+.copy{position:absolute;left:110px;top:0;bottom:0;width:560px;display:flex;flex-direction:column;justify-content:center;gap:22px}
+.kicker{align-self:flex-start;font-size:22px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#5fd0e6;padding:8px 18px;border:2px solid rgba(95,208,230,.45);border-radius:999px;background:rgba(95,208,230,.08)}
+.title{font-size:68px;line-height:1.05;font-weight:800;letter-spacing:-.02em}
+.sub{font-size:29px;line-height:1.38;color:#b9c8e0;font-weight:450}
+.win{position:absolute;border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 40px 90px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.08)}
+.win .bar{height:38px;background:#e9eef5;display:flex;align-items:center;gap:8px;padding:0 16px}
+.win .bar i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.win .bar i:nth-child(2){background:#febc2e}.win .bar i:nth-child(3){background:#28c840}
+.win .bar span{margin-left:18px;flex:1;max-width:520px;height:22px;border-radius:6px;background:#fff;font:500 13px Inter;color:#6b7a90;display:flex;align-items:center;padding-left:12px}
+.win .view{position:absolute;top:38px;left:0;right:0;bottom:0;overflow:hidden}
+.win .view img{width:100%;display:block;transform-origin:0 0}
+.phone{position:absolute;border-radius:54px;background:#0b0f19;padding:16px;box-shadow:0 40px 90px rgba(0,0,0,.6),0 0 0 2px #2a3550}
+.phone .view{position:relative;width:100%;height:100%;border-radius:40px;overflow:hidden;background:#fff}
+.phone img{width:100%;display:block}
+#intro,#outro{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.logo{width:230px;height:230px;border-radius:52px;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 120px rgba(29,111,214,.55)}
+.word{font-size:132px;font-weight:800;letter-spacing:-.03em;margin-top:34px}
+.tag{font-size:46px;font-weight:600;color:#cfe0f7;margin-top:6px}.tag b{color:#5fd0e6}
+.chips{display:flex;gap:16px;margin-top:40px;flex-wrap:wrap;justify-content:center;max-width:1400px}
+.chip{font-size:26px;font-weight:600;padding:12px 26px;border-radius:999px;background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.18)}
+.url{margin-top:46px;font-size:34px;font-weight:700;color:#061024;background:#5fd0e6;padding:16px 38px;border-radius:16px}
+#progress{position:absolute;left:0;bottom:0;height:6px;background:linear-gradient(90deg,#1d6fd6,#5fd0e6)}
+.flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none}
+</style></head><body>
+<div id="bg"></div><div class="blob" id="b1" style="width:760px;height:760px;background:#1d6fd6"></div><div class="blob" id="b2" style="width:620px;height:620px;background:#0e7490"></div><div class="blob" id="b3" style="width:480px;height:480px;background:#e8833a;opacity:.18"></div><div id="grid"></div>
+<div id="root"></div><div id="progress"></div><div class="flash" id="flash"></div>
+<script>
+const cfg = SCENES;
+const root = document.getElementById('root');
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const ease = (x) => { x = clamp(x); return 1 - Math.pow(1 - x, 3); };
+const easeIO = (x) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const back = (x) => { x = clamp(x); const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); for (const k of kids.flat()) e.append(k); return e; };
+const URLS = { home: 'lumora', overview: 'lumora/?sample=coffee', ask: 'lumora/?sample=coffee', why: 'lumora · Analyses', analyses: 'lumora · Analyses', whatif: 'lumora · What if', map: 'lumora · Chart', calendar: 'lumora · Chart', clean: 'lumora · Clean', dashboard: 'lumora · Dashboard', share: 'lumora · Share', budget: 'lumora · Analyses', 'form-fill': 'lumora · Form maker', 'form-share': 'lumora · Form maker', password: 'lumora · Save project', dictionary: 'lumora · Data dictionary', dark: 'lumora · Dark mode' };
+function win(img, w, hgt) {
+  const view = h('div', { class: 'view' }, h('img', { src: `shots/${img}.png` }));
+  const el = h('div', { class: 'win' }, h('div', { class: 'bar' }, h('i'), h('i'), h('i'), h('span', {}, URLS[img] ?? 'lumora')), view);
+  el.style.width = w + 'px'; el.style.height = hgt + 'px';
+  return el;
+}
+function phone(img, w, hgt) { const el = h('div', { class: 'phone' }, h('div', { class: 'view' }, h('img', { src: `shots/${img}.png` }))); el.style.width = w + 'px'; el.style.height = hgt + 'px'; return el; }
+const built = [];
+for (const sc of cfg.scenes) {
+  let el;
+  if (sc.id === 'intro') {
+    el = h('div', { class: 'scene', id: 'intro' }, h('img', { class: 'logo', src: 'logo-512.png' }), h('div', { class: 'word' }, 'Lumora'), h('div', { class: 'tag' }));
+    el.querySelector('.tag').innerHTML = 'Understand your data <b>in seconds</b>';
+  } else if (sc.id === 'outro') {
+    el = h('div', { class: 'scene', id: 'outro' }, h('img', { class: 'logo', src: 'logo-512.png' }), h('div', { class: 'word' }, 'Lumora'), h('div', { class: 'tag' }),
+      h('div', { class: 'chips' }, ['Free', 'Private', 'Works offline', 'No account', '6 languages', 'Android · Windows · Mac · Linux'].map((c) => h('div', { class: 'chip' }, c))),
+      h('div', { class: 'url' }, 'jbweb1.github.io/Lumora'));
+    el.querySelector('.tag').innerHTML = 'Your data, <b>explained.</b>';
+  } else {
+    const copy = h('div', { class: 'copy' }, h('div', { class: 'kicker' }, sc.kicker), h('div', { class: 'title' }, sc.title), h('div', { class: 'sub' }, sc.sub));
+    el = h('div', { class: 'scene' }, copy);
+    const imgs = sc.imgs;
+    if (sc.id === 'languages') imgs.forEach((im, i) => { const w = win(im, 560, 388); w.style.left = (740 + (i % 2) * 590) + 'px'; w.style.top = (130 + Math.floor(i / 2) * 420) + 'px'; el.append(w); });
+    else if (sc.id === 'devices') {
+      const d = win(imgs[1], 1000, 640); d.style.left = '760px'; d.style.top = '220px'; el.append(d);
+      const p1 = phone(imgs[0], 330, 700); p1.style.left = '1500px'; p1.style.top = '200px'; el.append(p1);
+      const p2 = phone(imgs[2], 300, 636); p2.style.left = '700px'; p2.style.top = '330px'; el.append(p2);
+    } else if (imgs.length === 2) {
+      const a = win(imgs[0], 1000, 640); a.style.left = '720px'; a.style.top = '110px';
+      const b = win(imgs[1], 1000, 640); b.style.left = '860px'; b.style.top = '340px';
+      el.append(a, b);
+    } else { const a = win(imgs[0], 1140, 750); a.style.left = '700px'; a.style.top = '165px'; el.append(a); }
+  }
+  root.append(el); built.push({ sc, el });
+}
+window.ready = Promise.all([...document.images].map((i) => i.decode().catch(() => {})));
+window.render = (t) => {
+  document.getElementById('b1').style.transform = `translate(${1100 + 160 * Math.sin(t / 5)}px, ${-200 + 120 * Math.cos(t / 6)}px)`;
+  document.getElementById('b2').style.transform = `translate(${-120 + 140 * Math.cos(t / 7)}px, ${520 + 100 * Math.sin(t / 4)}px)`;
+  document.getElementById('b3').style.transform = `translate(${700 + 300 * Math.sin(t / 9)}px, ${700 + 80 * Math.cos(t / 5)}px)`;
+  document.getElementById('grid').style.backgroundPosition = `${-t * 8}px ${-t * 4}px`;
+  document.getElementById('progress').style.width = `${clamp(t / cfg.total) * 100}%`;
+  const fl = document.getElementById('flash'); fl.style.opacity = t > 3.95 && t < 4.3 ? 0.35 * (1 - (t - 3.95) / 0.35) : 0;
+  for (const { sc, el } of built) {
+    const lt = t - sc.t, IN = 0.5, OUT = 0.45;
+    const last = sc.id === 'outro';
+    if (lt < -0.05 || lt > sc.d + OUT) { el.style.opacity = 0; el.style.visibility = 'hidden'; continue; }
+    el.style.visibility = 'visible';
+    const inP = ease(lt / IN), outP = last ? 0 : easeIO((lt - sc.d) / OUT);
+    el.style.opacity = Math.min(inP, 1 - outP);
+    el.style.transform = `translateX(${(1 - inP) * 60 - outP * 90}px) scale(${1 - outP * 0.04})`;
+    if (sc.id === 'intro' || last) {
+      const logo = el.querySelector('.logo'), word = el.querySelector('.word'), tag = el.querySelector('.tag');
+      el.style.transform = sc.id === 'intro' ? `scale(${1 + 0.08 * outP})` : 'none';
+      if (sc.id === 'intro') el.style.opacity = Math.min(inP, 1 - clamp((lt - sc.d + 0.3) / 0.3));
+      logo.style.transform = `scale(${back((lt - 0.2) / 0.7)}) rotate(${(1 - ease((lt - 0.2) / 0.9)) * -12}deg)`;
+      word.style.opacity = ease((lt - 0.8) / 0.5); word.style.transform = `translateY(${(1 - ease((lt - 0.8) / 0.6)) * 40}px)`;
+      word.style.letterSpacing = `${-0.03 + (1 - ease((lt - 0.8) / 1.2)) * 0.25}em`;
+      tag.style.opacity = ease((lt - 1.5) / 0.5); tag.style.transform = `translateY(${(1 - ease((lt - 1.5) / 0.6)) * 30}px)`;
+      if (last) {
+        el.querySelectorAll('.chip').forEach((c, i) => { const p = back((lt - 2.0 - i * 0.12) / 0.45); c.style.opacity = clamp((lt - 2.0 - i * 0.12) / 0.2); c.style.transform = `scale(${0.6 + 0.4 * p})`; });
+        const u = el.querySelector('.url'); u.style.opacity = ease((lt - 3.0) / 0.4); u.style.transform = `scale(${0.8 + 0.2 * back((lt - 3.0) / 0.5)})`;
+        el.style.opacity = Math.min(inP, 1 - clamp((t - (cfg.total - 0.8)) / 0.8));
+      }
+      continue;
+    }
+    const [k, ti, su] = el.querySelectorAll('.kicker,.title,.sub');
+    const gone = clamp((lt - sc.d + 0.05) / 0.22);
+    [[k, 0.22], [ti, 0.32], [su, 0.5]].forEach(([e, d]) => { const p = ease((lt - d) / 0.5); e.style.opacity = p * (1 - gone); e.style.transform = `translateY(${(1 - p) * 34 - gone * 24}px)`; });
+    const wins = [...el.querySelectorAll('.win,.phone')];
+    wins.forEach((w, i) => {
+      const d = 0.1 + i * 0.22, p = back((lt - d) / 0.6);
+      w.style.opacity = clamp((lt - d) / 0.25);
+      w.style.transform = `translateY(${(1 - p) * 70}px) scale(${0.94 + 0.06 * p})`;
+      const img = w.querySelector('img');
+      if (wins.length === 1 && sc.zoom) {
+        const z = 1 + (sc.zoom - 1) * easeIO((lt - 0.6) / (sc.d - 0.6));
+        const vw = w.querySelector('.view').clientWidth, vh = w.querySelector('.view').clientHeight;
+        const iw = vw, ih = img.naturalHeight * vw / img.naturalWidth;
+        const tx = -(iw * z - vw) * sc.fx, ty = -Math.min(ih * z - vh, Math.max(0, ih * z * sc.fy - vh * 0.3));
+        img.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+      } else if (img && w.classList.contains('win')) {
+        const z = 1 + 0.08 * easeIO(lt / sc.d); img.style.transform = `scale(${z})`;
+      }
+    });
+  }
+};
+render(0);
+</script></body></html>
