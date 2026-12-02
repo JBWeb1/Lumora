@@ -61,6 +61,8 @@ Drop in a spreadsheet and Lumora tells you what is inside in plain English. It f
 - **Warnings that keep you honest.** Comparisons flag small groups and Simpson's paradox (a difference that reverses inside every subgroup); what-if and delayed-effect answers remind you that related isn't the same as caused.
 - **Practice challenges.** Questions about the practice data in the Learn tab, checked instantly, with hints that point to the right tool.
 - **Learn mode.** Plain-English tips appear throughout the app, every statistic links to a glossary entry, and **twelve guided lessons** use built-in practice datasets.
+- **Keep it safe.** Lock a project file with a password (AES-256 encryption in your browser; the password is never stored). **Back up all my work** puts every project and form into one file, optionally password-protected; drop it into Lumora on any computer to restore.
+- **Data dictionary.** Note what each column means, its unit (guessed from names like `weight_kg`) and where it came from. Notes appear on the Overview and when you point at a column, travel with the project, and download as CSV.
 - **Self-updating.** New versions download in the background and install automatically. If you have data open, Lumora asks first so nothing is lost. A "What's new" note appears after each update. It also works offline and can be installed as an app.
 - Light and dark themes, a layout that works on phones, and no dependencies.
 
@@ -131,6 +133,9 @@ src/core/                 Pure, tested logic (no DOM):
   holidays.js               public holidays (Easter and observed days included)
   templates.js              one-click report templates
   sharelink.js              dashboards shared as compressed links
+  crypto.js                 password protection (AES-GCM, PBKDF2)
+  dictionary.js             column descriptions, units and sources
+  backup.js                 back up and restore every project and form
   route.js                  sends deeper questions to the right analysis
   links.js                  web links (Google Sheets, GitHub) to direct CSV
   challenges.js             practice challenges with answers computed from the data

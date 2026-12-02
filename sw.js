@@ -6,7 +6,7 @@
 // told an update is ready and switches over (immediately when idle, or when the user
 // agrees if they have work open). Old caches are deleted afterwards.
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const CACHE = `lumora-${VERSION}`;
 
 // Everything the app needs to run offline. `npm test` checks this list is complete.
@@ -61,6 +61,9 @@ const APP_FILES = [
   './src/core/story.js',
   './src/core/transform.js',
   './src/core/versions.js',
+  './src/core/crypto.js',
+  './src/core/dictionary.js',
+  './src/core/backup.js',
   './src/core/xlsx.js',
   './src/core/xlsxwrite.js',
   './src/ui/analyses-ui.js',

@@ -1,10 +1,20 @@
 // The app version. Bump it (together with package.json, sw.js and the changelog)
 // for every release: that change is what tells installed copies to update.
 // `npm test` fails if the four ever disagree.
-export const VERSION = '1.4.0';
+export const VERSION = '1.5.0';
 
 /** User-facing release notes, newest first. Shown in "What's new". */
 export const CHANGELOG = [
+  {
+    version: '1.5.0',
+    date: '2026-12-02',
+    items: [
+      'Password-protect a project file: tick “Protect with a password” when saving. The file is locked with strong encryption (AES-256) and can’t be read without the password.',
+      'Data dictionary: write what each column means, its unit and where it came from. Notes show on the Overview and when you point at a column; download the dictionary as CSV.',
+      'Back up all your work (every project and form, with answers) into one file, password-protected if you like. Drop the file into Lumora on any computer to restore.',
+      'Fix: opening a project from “Continue where you left off” could say the file was damaged.',
+    ],
+  },
   {
     version: '1.4.0',
     date: '2026-12-02',

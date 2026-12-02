@@ -20,7 +20,7 @@ import { VERSION, CHANGELOG } from './version.js';
 import { exampleQuestions, parseQuestion } from './core/ask.js';
 import { canBeTarget, keyDrivers, strengthWord } from './core/drivers.js';
 import { deserializeProject, isProject, newProjectId, projectSummary, serializeProject } from './core/project.js';
-import { deleteProject, listProjects, loadProject, saveProject } from './ui/storage.js';
+import { deleteProject, listFormRecords, listProjects, loadProject, saveFormRecord, saveProject } from './ui/storage.js';
 import { loadFileInBackground } from './ui/loader.js';
 import { matchColumns, previewJoin, rawTable, suggestJoinKeys } from './core/combine.js';
 import { DEFAULT_HORIZON, HORIZONS } from './core/forecast.js';
@@ -43,6 +43,9 @@ import { COUNTRIES, guessCountry } from './core/holidays.js';
 import { buildFromTemplate, fittingTemplates } from './core/templates.js';
 import { decodeShare, encodeShare, LONG_LINK_CHARS, MAX_LINK_CHARS } from './core/sharelink.js';
 import { decodeText, isLumoraFile } from './core/encoding.js';
+import { decryptJSON, encryptJSON, isLocked } from './core/crypto.js';
+import { cleanDictionary, describeEntry, dictionaryCsv, guessUnit } from './core/dictionary.js';
+import { backupSummary, buildBackup, isBackup, readBackup } from './core/backup.js';
 
 // ---------- state ----------
 
@@ -85,6 +88,7 @@ const state = {
   reportMode: 'report', // 'report' | 'dashboard'
   dashboardFilter: { column: null, value: null }, // one-click filter applied to every dashboard tile
   source: null, // { url, fetched } when the data came from a web link (so it can be refreshed)
+  dictionary: {}, // column notes: { name: { description, unit, source } }
   goals: [], // targets shown on the Overview and dashboard (batch 2)
 };
 
@@ -266,6 +270,14 @@ function loadText(text, fileName) {
       }
       if (isProject(json)) {
         openProject(json, { imported: true });
+        return true;
+      }
+      if (isLocked(json)) {
+        unlockFile(json, fileName);
+        return true;
+      }
+      if (isBackup(json)) {
+        restoreBackup(json);
         return true;
       }
       if (json?.kind === 'lumora-responses') {
@@ -587,6 +599,9 @@ function renderHome() {
       drop,
       el('button', { class: 'link-btn', type: 'button', onclick: openLinkDialog }, '🔗 Or open data from a web link (Google Sheets, CSV)')),
     recentWorkSection(),
+    el('div', { class: 'backup-row' },
+      el('button', { class: 'link-btn', type: 'button', onclick: backupAll }, '💾 Back up all my work'),
+      el('span', { class: 'muted small' }, ' · To restore, drop a backup file above.')),
     el('section', { class: 'collect' },
       el('div', { class: 'card collect-card' },
         el('div', { class: 'emoji', 'aria-hidden': 'true' }, '📝'),
@@ -753,7 +768,8 @@ function renderOverview() {
     quickQuestions(),
     el('div', { class: 'overview-actions' },
       el('button', { class: 'btn small', type: 'button', onclick: showSummary }, '✍ Describe this data in words'),
-      !state.goals.length && el('button', { class: 'btn small', type: 'button', onclick: () => goalDialog() }, '🎯 Set a goal')),
+      !state.goals.length && el('button', { class: 'btn small', type: 'button', onclick: () => goalDialog() }, '🎯 Set a goal'),
+      el('button', { class: 'btn small', type: 'button', onclick: dictionaryDialog }, '📖 Data dictionary')),
     goalsStrip(),
     el('div', { class: 'kpis' },
       kpi('Rows', indices.length.toLocaleString('en-US')),
@@ -911,7 +927,8 @@ function columnCard(col, index, summary) {
   return el('article', { class: 'card column-card' },
     el('header', {},
       el('span', { class: `type-badge t-${col.type}`, title: TYPE_LABELS[col.type] }, TYPE_ICONS[col.type]),
-      el('h3', { title: col.name }, col.name)),
+      el('h3', { title: columnNote(col.name) || col.name }, col.name)),
+    columnNote(col.name) && el('p', { class: 'col-note muted small' }, columnNote(col.name)),
     el('div', { class: 'col-meta' },
       select(TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] + (t === col.inferredType ? ' (detected)' : '') })), col.type, (t) => {
         addStep({ op: 'setType', column: col.name, type: t });
@@ -1024,7 +1041,7 @@ function renderTable() {
             el('th', { class: 'rownum' }, '#'),
             cols().map((c, j) => el('th', { class: c.type === 'number' ? 'num' : '' },
               el('button', {
-                class: 'sort-btn', type: 'button', title: `Sort by ${c.name}`,
+                class: 'sort-btn', type: 'button', title: [columnNote(c.name), `Sort by ${c.name}`].filter(Boolean).join('\n'),
                 onclick: () => {
                   if (t.sort === j) t.dir = t.dir === 'asc' ? 'desc' : 'asc';
                   else { t.sort = j; t.dir = 'asc'; }
@@ -2071,6 +2088,7 @@ function viewByNames() {
     summarize: summarizeRefs(state.summarize),
     source: state.source,
     goals: state.goals,
+    dictionary: cleanDictionary(state.dictionary, state.dataset.columns.map((c) => c.name)),
     driversTarget: nameOf(state.drivers.target),
     question: state.ask.question,
   };
@@ -2094,6 +2112,7 @@ function restoreView(view = {}) {
   if (TABS.some((t) => t.id === view.tab)) state.tab = view.tab;
   state.source = view.source?.url ? view.source : null;
   state.goals = Array.isArray(view.goals) ? view.goals : [];
+  state.dictionary = view.dictionary && typeof view.dictionary === 'object' ? view.dictionary : {};
 }
 
 // ---------- saving ----------
@@ -2169,10 +2188,194 @@ function openProject(json, { imported = false } = {}) {
   else if (imported) toast(`Opened project "${state.original.name}".`, 'info');
 }
 
+function projectFileName() {
+  return state.original.name.replace(/[^\w\- ]+/g, '').trim() || 'project';
+}
+
+/** Download the project, optionally locked with a password. */
 function saveProjectFile() {
-  const name = state.original.name.replace(/[^\w\- ]+/g, '').trim() || 'project';
-  download(`${name}.lumora`, JSON.stringify(currentProject()), 'application/json');
-  toast('Project file downloaded. Open it in Lumora any time to continue.', 'info');
+  const lock = el('input', { type: 'checkbox', id: 'lock-project' });
+  const pw = passwordFields();
+  pw.box.hidden = true;
+  lock.addEventListener('change', () => { pw.box.hidden = !lock.checked; if (lock.checked) pw.first.focus(); });
+  openDialog('Save project file',
+    el('p', {}, 'A project file keeps your data, cleaning steps, charts and report. Open it in Lumora any time to continue.'),
+    el('label', { class: 'check' }, lock, ' Protect with a password'),
+    pw.box,
+    el('div', { class: 'dialog-actions' },
+      el('button', {
+        class: 'btn primary', type: 'button',
+        onclick: async () => {
+          let json = currentProject();
+          if (lock.checked) {
+            const password = pw.value();
+            if (!password) return;
+            json = await encryptJSON(json, password);
+          }
+          download(`${projectFileName()}.lumora`, JSON.stringify(json), 'application/json');
+          $dialog.close();
+          toast(lock.checked ? 'Locked project downloaded. You’ll need the password to open it.' : 'Project file downloaded. Open it in Lumora any time to continue.', 'info');
+        },
+      }, 'Download')));
+}
+
+/** Password + repeat boxes; value() returns the password or null (and says why). */
+function passwordFields() {
+  const first = el('input', { type: 'password', class: 'input', autocomplete: 'new-password', 'aria-label': 'Password', placeholder: 'Password' });
+  const second = el('input', { type: 'password', class: 'input', autocomplete: 'new-password', 'aria-label': 'Repeat the password', placeholder: 'Repeat the password' });
+  const msg = el('p', { class: 'warn-text small', role: 'alert' });
+  const box = el('div', { class: 'password-box' }, first, second, msg,
+    el('p', { class: 'muted small' }, 'The password is never saved anywhere. If you forget it, the file can’t be opened, not even by us.'));
+  return {
+    box, first,
+    value() {
+      msg.textContent = '';
+      if (first.value.length < 6) msg.textContent = 'Use at least 6 characters.';
+      else if (first.value !== second.value) msg.textContent = 'The two passwords don’t match.';
+      else return first.value;
+      return null;
+    },
+  };
+}
+
+/** Ask for the password of a locked file, then open what's inside. */
+function unlockFile(locked, fileName) {
+  const input = el('input', { type: 'password', class: 'input', autocomplete: 'current-password', 'aria-label': 'Password' });
+  const msg = el('p', { class: 'warn-text small', role: 'alert' });
+  const go = async () => {
+    msg.textContent = 'Unlocking…';
+    try {
+      const plain = await decryptJSON(locked, input.value);
+      $dialog.close();
+      loadText(JSON.stringify(plain), fileName);
+    } catch (err) {
+      msg.textContent = err.message;
+      input.select();
+    }
+  };
+  openDialog('🔒 This file is password-protected',
+    el('form', { onsubmit: (e) => { e.preventDefault(); go(); } },
+      el('p', {}, `Type the password for ${fileName}.`), input, msg,
+      el('div', { class: 'dialog-actions' }, el('button', { class: 'btn primary', type: 'submit' }, 'Open'))));
+  input.focus();
+}
+
+/** Open a project from the "Recent work" list (the list holds settings only, not the rows). */
+async function openRecent(meta) {
+  try {
+    const json = await loadProject(meta.id);
+    if (!json) throw new Error('it is no longer saved in this browser');
+    openProject(json);
+  } catch (err) {
+    toast(`Couldn’t open ${meta.name}: ${err.message}`);
+  }
+}
+
+// ---------- backup and restore ----------
+
+async function backupAll() {
+  if (state.dataset) await saveNow();
+  const metas = await listProjects();
+  const projects = (await Promise.all(metas.map((m) => loadProject(m.id).catch(() => null)))).filter(Boolean);
+  const forms = await listFormRecords();
+  if (!projects.length && !forms.length) {
+    toast('There’s nothing saved in this browser yet.', 'info');
+    return;
+  }
+  const backup = buildBackup({ projects, forms, appVersion: VERSION });
+  const lock = el('input', { type: 'checkbox' });
+  const pw = passwordFields();
+  pw.box.hidden = true;
+  lock.addEventListener('change', () => { pw.box.hidden = !lock.checked; });
+  openDialog('Back up all my work',
+    el('p', {}, `This saves ${backupSummary(backup)} from this browser into one file. Keep it somewhere safe (a USB stick, cloud drive or email to yourself). To restore, open the file in Lumora on any computer.`),
+    el('label', { class: 'check' }, lock, ' Protect with a password (recommended)'),
+    pw.box,
+    el('div', { class: 'dialog-actions' },
+      el('button', {
+        class: 'btn primary', type: 'button',
+        onclick: async () => {
+          let json = backup;
+          if (lock.checked) {
+            const password = pw.value();
+            if (!password) return;
+            json = await encryptJSON(backup, password);
+          }
+          download(`lumora-backup-${new Date().toISOString().slice(0, 10)}.lumora`, JSON.stringify(json), 'application/json');
+          $dialog.close();
+          toast('Backup downloaded.', 'info');
+        },
+      }, 'Download backup')));
+}
+
+function restoreBackup(json) {
+  let read;
+  try {
+    read = readBackup(json);
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
+  openDialog('Restore a backup',
+    el('p', {}, `This backup from ${formatDate(Date.parse(read.savedAt))} holds ${backupSummary(read)}.`),
+    el('p', { class: 'muted small' }, 'They are added to this browser. Projects and forms with the same name and history are replaced by the backup’s copy; everything else stays.'),
+    el('div', { class: 'dialog-actions' },
+      el('button', {
+        class: 'btn primary', type: 'button',
+        onclick: async () => {
+          let failed = 0;
+          for (const p of read.projects) {
+            const meta = { ...p, data: undefined, steps: undefined, stepCount: p.steps?.length ?? 0 };
+            await saveProject(meta, { data: p.data, steps: p.steps ?? [] }).catch(() => failed++);
+          }
+          for (const r of read.forms) await saveFormRecord(r).catch(() => failed++);
+          $dialog.close();
+          toast(failed ? `Restored, but ${failed} item(s) couldn’t be saved (storage may be full).` : `Restored ${backupSummary(read)}.`, failed ? 'error' : 'info');
+          if (!state.dataset && !state.page) render();
+        },
+      }, 'Restore')));
+}
+
+// ---------- data dictionary ----------
+
+const dictEntry = (name) => state.dictionary?.[name];
+const columnNote = (name) => describeEntry(dictEntry(name));
+
+function dictionaryDialog() {
+  const rows = cols().map((c) => {
+    const e = dictEntry(c.name) ?? {};
+    const field = (key, placeholder, value = e[key] ?? '') => el('input', { class: 'input', value, placeholder, 'aria-label': `${placeholder} for ${c.name}`, 'data-col': c.name, 'data-key': key });
+    return el('tr', {},
+      el('th', { scope: 'row' }, el('span', { class: `type-badge t-${c.type}` }, TYPE_ICONS[c.type]), ' ', c.name),
+      el('td', {}, field('description', 'What it means')),
+      el('td', {}, field('unit', 'Unit', e.unit ?? guessUnit(c.name))),
+      el('td', {}, field('source', 'Where it came from')));
+  });
+  const table = el('table', { class: 'dict-table' },
+    el('thead', {}, el('tr', {}, el('th', {}, 'Column'), el('th', {}, 'Description'), el('th', {}, 'Unit'), el('th', {}, 'Source'))),
+    el('tbody', {}, rows));
+  const collect = () => {
+    const dict = {};
+    for (const input of table.querySelectorAll('input')) {
+      (dict[input.dataset.col] ??= {})[input.dataset.key] = input.value;
+    }
+    return cleanDictionary(dict, cols().map((c) => c.name));
+  };
+  openDialog('📖 Data dictionary',
+    el('p', { class: 'muted' }, 'Write down what each column means so you (and anyone you share with) remember later. Notes show when you point at a column name, and are saved with the project.'),
+    el('div', { class: 'dict-scroll' }, table),
+    el('div', { class: 'dialog-actions' },
+      el('button', { class: 'btn ghost', type: 'button', onclick: () => download(`${projectFileName()}-dictionary.csv`, dictionaryCsv(state.dataset, collect())) }, '⇩ Download as CSV'),
+      el('button', {
+        class: 'btn primary', type: 'button',
+        onclick: () => {
+          state.dictionary = collect();
+          $dialog.close();
+          render();
+          scheduleSave();
+          toast('Data dictionary saved.', 'info');
+        },
+      }, 'Save')));
 }
 
 function timeAgo(iso) {
@@ -2195,7 +2398,7 @@ function recentWorkSection() {
       el('div', { class: 'recent-list' }, projects.slice(0, 6).map((json) => {
         const p = projectSummary(json);
         const card = el('div', { class: 'card recent-item' },
-          el('button', { class: 'recent-open', type: 'button', onclick: () => openProject(json) },
+          el('button', { class: 'recent-open', type: 'button', onclick: () => openRecent(json) },
             el('strong', {}, p.name),
             el('span', { class: 'muted small' }, [plural(p.rowCount, 'row'), p.steps && plural(p.steps, 'step'), p.reportItems && plural(p.reportItems, 'report item'), timeAgo(p.savedAt)].filter(Boolean).join(' · '))),
           el('button', {
@@ -3118,7 +3321,8 @@ function paletteCommands() {
     }
     add('Action', '⇩', 'Export rows to CSV', () => download(`${ds.name}${state.filters.length ? '-filtered' : ''}.csv`, datasetToCSV(ds, indices)), 'download csv');
     add('Action', '⇩', 'Export rows to Excel', () => exportExcel(`${ds.name}${state.filters.length ? ' filtered' : ''}`, [datasetSheet(ds, indices)]), 'download xlsx spreadsheet');
-    add('Action', '⇩', 'Save project file', saveProjectFile, 'download lumora');
+    add('Action', '⇩', 'Save project file', saveProjectFile, 'download lumora password lock protect');
+    add('Action', '📖', 'Data dictionary', dictionaryDialog, 'describe columns notes units meaning');
     if (state.steps.some(isPortable)) add('Action', '⇩', 'Save cleaning recipe', saveRecipeFile, 'download steps');
     add('Action', '↻', 'Apply a cleaning recipe…', pickRecipeFile, 'replay steps');
     if (state.report.length) add('Action', '🖨', 'Print or save the report as PDF', () => { goTab('report'); setTimeout(printReport, 50); }, 'pdf');
